@@ -1,0 +1,254 @@
+    <?php
+/**
+ * admin/espacios.php
+ * Gestión Unificada de Espacios (Aulas y Cubículos).
+ */
+
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/conexion.php';
+requireRole(['ADMIN']);
+
+$errores = [];
+$exito = '';
+$modoEdicion = false;
+$editId = 0;
+
+// ----------------------------------------------------------------------
+// DETECTAR EDICIÓN
+// ----------------------------------------------------------------------
+if (isset($_GET['edit']) && ctype_digit($_GET['edit'])) {
+    $editId = (int) $_GET['edit'];
+    $stmt = $conexion->prepare("SELECT * FROM espacios WHERE id=:id LIMIT 1");
+    $stmt->execute(['id' => $editId]);
+    $espacio = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if ($espacio) {
+        $modoEdicion = true;
+        $form_nombre      = $espacio['nombre'];
+        $form_descripcion = $espacio['descripcion'];
+        $form_aforo       = $espacio['aforo'];
+    } else {
+        $errores[] = "Sala no encontrada.";
+    }
+}
+
+// Inicializar si no es edición
+if (!$modoEdicion) {
+    $form_nombre      = '';
+    $form_descripcion = '';
+    $form_aforo       = '0';
+}
+
+// ----------------------------------------------------------------------
+// PROCESAR FORMULARIO
+// ----------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $accion = $_POST['accion'] ?? '';
+
+    if (in_array($accion, ['crear', 'actualizar'])) {
+        $form_nombre      = trim($_POST['nombre']);
+        $form_descripcion = trim($_POST['descripcion']);
+        $form_aforo       = trim($_POST['aforo']);
+
+        // Validaciones
+        if ($form_nombre === '') $errores[] = "El nombre es obligatorio.";
+        if (!ctype_digit($form_aforo) || (int)$form_aforo <= 0) $errores[] = "Aforo debe ser mayor a 0.";
+
+        if (empty($errores)) {
+            if ($accion === 'crear') {
+                $stmt = $conexion->prepare("INSERT INTO espacios (nombre, descripcion, aforo, estado, created_at, updated_at) VALUES (:nom, :desc, :aforo, 'ACTIVO', NOW(), NOW())");
+                $ok = $stmt->execute([
+                    'nom'   => $form_nombre,
+                    'desc'  => $form_descripcion,
+                    'aforo' => (int)$form_aforo
+                ]);
+                if ($ok) {
+                    $exito = "Sala creada correctamente.";
+                    if (!$modoEdicion) {
+                        $form_nombre = ''; $form_descripcion = ''; $form_aforo = '0';
+                    }
+                } else {
+                    $errores[] = "Error al crear sala.";
+                }
+            }
+            elseif ($accion === 'actualizar' && $modoEdicion) {
+                $stmt = $conexion->prepare("UPDATE espacios SET nombre=:nom, descripcion=:desc, aforo=:aforo, updated_at=NOW() WHERE id=:id");
+                $ok = $stmt->execute([
+                    'nom'   => $form_nombre,
+                    'desc'  => $form_descripcion,
+                    'aforo' => (int)$form_aforo,
+                    'id'    => $editId
+                ]);
+                if ($ok) {
+                    $exito = "Sala actualizada correctamente.";
+                    $modoEdicion = false;
+                    $form_nombre = ''; $form_descripcion = ''; $form_aforo = '0';
+                } else {
+                    $errores[] = "Error al actualizar sala.";
+                }
+            }
+        }
+    }
+    elseif ($accion === 'desactivar' && isset($_POST['id'])) {
+        $idEspacio = $_POST['id'];
+        try {
+            $conexion->beginTransaction();
+
+            // 1. Desactivar espacio
+            $stmt = $conexion->prepare("UPDATE espacios SET estado='INACTIVO' WHERE id=:id");
+            $stmt->execute(['id' => $idEspacio]);
+
+            // 2. Cancelar reservas futuras (desde hoy)
+            $stmtCancel = $conexion->prepare("
+                UPDATE reservas 
+                SET estado_reserva = 'CANCELADA',
+                    cancelado_at = NOW(),
+                    updated_at = NOW()
+                WHERE espacio_id = :id
+                  AND fecha >= CURRENT_DATE()
+                  AND estado_reserva IN ('PENDIENTE', 'EN_USO')
+            ");
+            $stmtCancel->execute(['id' => $idEspacio]);
+            $afectadas = $stmtCancel->rowCount();
+
+            $conexion->commit();
+            $exito = "Sala desactivada. Se cancelaron $afectadas reservas futuras.";
+        } catch (PDOException $e) {
+            $conexion->rollBack();
+            $errores[] = "Error al desactivar: " . $e->getMessage();
+        }
+    }
+    elseif ($accion === 'reactivar' && isset($_POST['id'])) {
+        $stmt = $conexion->prepare("UPDATE espacios SET estado='ACTIVO' WHERE id=:id");
+        $stmt->execute(['id' => $_POST['id']]);
+        $exito = "Sala reactivada.";
+    }
+}
+
+// ----------------------------------------------------------------------
+// LISTAR SALAS
+// ----------------------------------------------------------------------
+$sql = "SELECT e.* FROM espacios e ORDER BY e.nombre ASC";
+$espacios = $conexion->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+
+$pageTitle = 'Gestión de Salas';
+require_once __DIR__ . '/header_admin.php';
+?>
+
+<div class="container py-4">
+    <h1 class="text-center mb-4" style="color:var(--pucesa-verde);">Gestión de Salas</h1>
+
+    <?php if ($exito): ?><div class="alert alert-success"><?= $exito ?></div><?php endif; ?>
+    <?php if ($errores): ?><div class="alert alert-danger"><?= implode('<br>', $errores) ?></div><?php endif; ?>
+
+    <!-- FORMULARIO -->
+    <div class="card-puce shadow-sm p-4 mb-4">
+        <h4 class="mb-3"><?= $modoEdicion ? "✏ Editar Sala" : "➕ Nueva Sala" ?></h4>
+        <form method="POST" class="row g-3">
+            <?php if ($modoEdicion): ?><input type="hidden" name="id" value="<?= $editId ?>"><?php endif; ?>
+            <input type="hidden" name="accion" value="<?= $modoEdicion ? 'actualizar' : 'crear' ?>">
+
+            <div class="col-md-8">
+                <label class="form-label" for="nombre">📍 Nombre de la Sala</label>
+                <input type="text" 
+                       id="nombre"
+                       name="nombre" 
+                       class="form-control" 
+                       value="<?= htmlspecialchars($form_nombre ?? '') ?>" 
+                       placeholder="Ej: Aula 101, Cubículo A2"
+                       aria-label="Nombre de la sala"
+                       aria-describedby="nombre_help"
+                       required>
+                <small id="nombre_help" class="form-text text-muted">Nombre descriptivo del espacio</small>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label" for="aforo">👥 Aforo (capacidad)</label>
+                <input type="number" 
+                       id="aforo"
+                       name="aforo" 
+                       class="form-control" 
+                       min="1" 
+                       value="<?= htmlspecialchars($form_aforo ?? '') ?>"
+                       placeholder="Ej: 10"
+                       aria-label="Cantidad máxima de personas"
+                       aria-describedby="aforo_help"
+                       required>
+                <small id="aforo_help" class="form-text text-muted">Número máximo de personas</small>
+            </div>
+
+            <div class="col-12">
+                <label class="form-label" for="descripcion">ℹ Descripción</label>
+                <input type="text" 
+                       id="descripcion"
+                       name="descripcion" 
+                       class="form-control" 
+                       value="<?= htmlspecialchars($form_descripcion ?? '') ?>"
+                       placeholder="Ej: Sala con proyector, pizarra inteligente..."
+                       aria-label="Descripción de características"
+                       aria-describedby="descripcion_help">
+                <small id="descripcion_help" class="form-text text-muted">Detalles adicionales del espacio</small>
+            </div>
+
+            <div class="col-12">
+                <button class="btn btn-puce btn-lg" type="submit" aria-label="<?= $modoEdicion ? 'Guardar cambios' : 'Crear nueva sala' ?>">
+                    <?= $modoEdicion ? "💾 Guardar" : "➕ Crear" ?>
+                </button>
+                <?php if ($modoEdicion): ?>
+                    <a href="espacios.php" class="btn btn-outline-secondary btn-lg" role="button" aria-label="Cancelar edición">← Cancelar</a>
+                <?php endif; ?>
+            </div>
+        </form>
+    </div>
+
+    <!-- LISTADO -->
+    <div class="card-puce shadow-sm p-4">
+        <h4 class="mb-3">Listado</h4>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>Nombre</th>
+                        <th>Aforo</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($espacios as $e): ?>
+                        <tr>
+                            <td>
+                                <strong><?= htmlspecialchars($e['nombre'] ?? '') ?></strong><br>
+                                <small class="text-muted"><?= htmlspecialchars($e['descripcion'] ?? '') ?></small>
+                            </td>
+                            <td><?= $e['aforo'] ?></td>
+                            <td>
+                                <span class="badge bg-<?= $e['estado'] === 'ACTIVO' ? 'success' : 'secondary' ?>">
+                                    <?= $e['estado'] ?>
+                                </span>
+                            </td>
+                            <td>
+                                <a href="espacios.php?edit=<?= $e['id'] ?>" class="btn btn-sm btn-warning" title="Editar">✏ Editar</a>
+                                <?php if ($e['estado'] === 'ACTIVO'): ?>
+                                    <form method="POST" class="d-inline" onsubmit="return confirm('¿Desactivar?');">
+                                        <input type="hidden" name="id" value="<?= $e['id'] ?>">
+                                        <input type="hidden" name="accion" value="desactivar">
+                                        <button class="btn btn-sm btn-danger" title="Desactivar">✖ Desactivar</button>
+                                    </form>
+                                <?php else: ?>
+                                    <form method="POST" class="d-inline" onsubmit="return confirm('¿Reactivar?');">
+                                        <input type="hidden" name="id" value="<?= $e['id'] ?>">
+                                        <input type="hidden" name="accion" value="reactivar">
+                                        <button class="btn btn-sm btn-success" title="Reactivar">↺ Reactivar</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<?php require_once __DIR__ . '/footer_admin.php'; ?>

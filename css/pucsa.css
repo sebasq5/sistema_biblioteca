@@ -1,0 +1,183 @@
+/* pucsa.css - Landing SRB PUCE-SA con hero en azul institucional */
+
+:root {
+  --pucesa-azul: #0A2874;
+  --pucesa-azul-medio: #2C6488;
+  --pucesa-azul-claro: #4F8CD6;
+  --pucesa-amarillo: #FFD700;
+  --pucesa-gris: #4D4D4D;
+  --pucesa-blanco: #FFFFFF;
+  --pucesa-negro-suave: #111111;
+}
+
+/* Fondo general tipo portal institucional */
+body {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  background:
+    radial-gradient(circle at top left, rgba(79,140,214,.35) 0%, transparent 55%),
+    radial-gradient(circle at bottom right, rgba(10,40,116,.65) 0%, #020617 55%);
+  color: var(--pucesa-blanco);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Para que el contenido no quede pegado al footer */
+main { flex: 1; }
+
+/* Contenedor hero centrado */
+.hero-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4rem 1.5rem 3rem;
+}
+
+/* Tarjeta central tipo panel PUCE */
+.hero-card {
+  background: #ffffff;
+  color: var(--pucesa-gris);
+  max-width: 700px;
+  width: 100%;
+  border-radius: 24px;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.28);
+  padding: 2.6rem 2.4rem 2.4rem;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Halo azul decorativo */
+.hero-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at top right, rgba(10,40,116,.22) 0%, transparent 57%),
+    radial-gradient(circle at bottom left, rgba(79,140,214,.18) 0%, transparent 60%);
+  opacity: 0.9;
+}
+
+/* Para que el contenido no quede detrás del halo */
+.hero-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Título principal */
+.hero-card h1 {
+  font-size: clamp(2.05rem, 4vw, 2.55rem);
+  font-weight: 700;
+  margin-bottom: .8rem;
+  color: var(--pucesa-azul);
+}
+
+/* Subtítulo / lead */
+.hero-card p.lead {
+  font-size: 1.03rem;
+  line-height: 1.6;
+  margin-bottom: 1.6rem;
+  color: #555;
+}
+
+/* Bloque de datos de biblioteca o descripción */
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.4rem;
+  margin-bottom: 1.4rem;
+  font-size: .88rem;
+  color: #6b7280;
+}
+
+.hero-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+/* Botón principal */
+.btn-pucesa {
+  background: var(--pucesa-azul);
+  color: var(--pucesa-blanco);
+  border: none;
+  padding: 0.9rem 1.8rem;
+  font-size: 1rem;
+  border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+  transition: all 0.25s ease;
+  text-transform: uppercase;
+}
+
+.btn-pucesa:hover {
+  background: var(--pucesa-azul-medio);
+  color: var(--pucesa-blanco);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.4);
+}
+
+.btn-pucesa:active {
+  transform: translateY(0);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.32);
+}
+
+/* Enlace secundario al lado del botón (opcional) */
+.btn-link-pucesa {
+  margin-left: .75rem;
+  font-size: .9rem;
+  color: var(--pucesa-azul-medio);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.btn-link-pucesa:hover {
+  text-decoration: underline;
+}
+
+/* Footer pequeño */
+.footer-min {
+  text-align: center;
+  padding: 1.2rem 0;
+  font-size: 0.85rem;
+  color: var(--pucesa-blanco);
+  background: rgba(0,0,0,0.28);
+  backdrop-filter: blur(5px);
+}
+
+/* Responsive móviles */
+@media (max-width: 600px) {
+  .hero-container {
+    padding: 4rem 1rem 2.3rem;
+  }
+
+  .hero-card {
+    padding: 2.3rem 1.6rem 2rem;
+    border-radius: 18px;
+  }
+
+  .hero-card h1 {
+    font-size: 1.9rem;
+  }
+
+  .btn-pucesa {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
+
+  .btn-link-pucesa {
+    display: block;
+    margin: .7rem 0 0;
+  }
+}
+.btn-outline-puce {
+  background: transparent;
+  color: var(--puce-azul);
+  border: 2px solid var(--puce-azul);
+  padding: 0.6rem 1.2rem;
+  font-size: 1rem;
+  border-radius: var(--puce-radius-lg);
+  font-weight: 600;
+  transition: var(--puce-transition);
+}

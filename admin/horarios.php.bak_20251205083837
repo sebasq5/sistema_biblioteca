@@ -1,0 +1,1033 @@
+<?php
+/**
+ * admin/horarios.php
+ * Editor visual de horarios tipo Google Calendar
+ * Cero escritura: Solo clics, drags, switches
+ */
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/conexion.php';
+require_once __DIR__ . '/../includes/components/TimePickerVisual.php';
+require_once __DIR__ . '/../includes/components/StateSwitch.php';
+requireRole(['ADMIN']);
+
+$adminNombre = $_SESSION['usuario_nombre'] ?? 'Administrador';
+$errores = [];
+$exito   = '';
+
+// Colores para cada día (estilo Google Calendar)
+$dayColors = [
+    1 => '#0A2874', // Lunes - Azul PUCE
+    2 => '#2C6488', // Martes - Azul claro
+    3 => '#FF9800', // Miércoles - Naranja
+    4 => '#DC3545', // Jueves - Rojo
+    5 => '#6F42C1', // Viernes - Púrpura
+    6 => '#E91E63', // Sábado - Rosa
+    0 => '#6C757D'  // Domingo - Gris
+];
+
+// AJAX para guardar horarios sin refresco
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['accion'] === 'guardar_rapido') {
+    header('Content-Type: application/json');
+    
+    $dia_id = (int)($_POST['dia_id'] ?? 0);
+    $apertura = trim($_POST['apertura'] ?? '');
+    $cierre = trim($_POST['cierre'] ?? '');
+    $estado = trim($_POST['estado'] ?? 'ACTIVO');
+    
+    if ($dia_id < 1 || $dia_id > 7 || empty($apertura) || empty($cierre)) {
+        echo json_encode(['success' => false, 'error' => 'Datos inválidos']);
+        exit;
+    }
+    
+    try {
+        $stmt = $conexion->prepare(
+            'UPDATE horarios SET hora_apertura = :apertura, hora_cierre = :cierre, estado = :estado, updated_at = NOW() WHERE id = :id'
+        );
+        $ok = $stmt->execute([
+            ':id' => $dia_id,
+            ':apertura' => $apertura,
+            ':cierre' => $cierre,
+            ':estado' => $estado
+        ]);
+        
+        if ($ok) {
+            // Calcular duración
+            $aperObj = DateTime::createFromFormat('H:i', $apertura);
+            $cierrObj = DateTime::createFromFormat('H:i', $cierre);
+            if ($aperObj && $cierrObj) {
+                $duracion = $cierrObj->diff($aperObj)->format('%h h %i m');
+            } else {
+                $duracion = '—';
+            }
+            
+            echo json_encode([
+                'success' => true,
+                'message' => '✓ Horario actualizado',
+                'duracion' => $duracion
+            ]);
+        } else {
+            echo json_encode(['success' => false, 'error' => 'Error en base de datos']);
+        }
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// Procesar guardado tradicional de múltiples
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['accion'] === 'guardar') {
+    $aperturas = $_POST['hora_apertura'] ?? [];
+    $cierres   = $_POST['hora_cierre'] ?? [];
+    $estados   = $_POST['estado'] ?? [];
+
+    if (!is_array($aperturas) || !is_array($cierres) || !is_array($estados)) {
+        $errores[] = 'Datos de formulario inválidos.';
+    } else {
+        try {
+            $conexion->beginTransaction();
+
+            $stmtUpd = $conexion->prepare(
+                'UPDATE horarios 
+                 SET hora_apertura = :apertura, hora_cierre = :cierre, estado = :estado 
+                 WHERE id = :id'
+            );
+
+            foreach ($aperturas as $id => $apertura) {
+                if (!ctype_digit((string)$id)) {
+                    continue;
+                }
+                $id = (int)$id;
+                $apertura = trim($apertura);
+                $cierre   = trim($cierres[$id] ?? '');
+                $estado   = trim($estados[$id] ?? 'ACTIVO');
+
+                if ($apertura === '' || $cierre === '') {
+                    $errores[] = "El horario con ID $id tiene campos vacíos.";
+                    continue;
+                }
+
+                // Validar formato HH:MM
+                $apObj = DateTime::createFromFormat('H:i', $apertura);
+                $ciObj = DateTime::createFromFormat('H:i', $cierre);
+                if (!$apObj || !$ciObj || $apObj->format('H:i') !== $apertura || $ciObj->format('H:i') !== $cierre) {
+                    $errores[] = "Formato de hora inválido en el registro $id.";
+                    continue;
+                }
+
+                if ($apertura >= $cierre) {
+                    $errores[] = "La hora de apertura debe ser menor que la de cierre (registro $id).";
+                    continue;
+                }
+
+                if (!in_array($estado, ['ACTIVO', 'INACTIVO'], true)) {
+                    $estado = 'ACTIVO';
+                }
+
+                // Si se marca como INACTIVO, cancelar reservas futuras para ese día de la semana
+                if ($estado === 'INACTIVO') {
+                    // Obtener el nombre del día para este ID
+                    $stmtDia = $conexion->prepare("SELECT dia FROM horarios WHERE id = :id");
+                    $stmtDia->execute(['id' => $id]);
+                    $diaNombre = $stmtDia->fetchColumn();
+
+                    if ($diaNombre) {
+                        // Mapeo de días a índice WEEKDAY() (0=Lunes, ..., 6=Domingo)
+                        $mapaDias = [
+                            'LUNES'     => 0,
+                            'MARTES'    => 1,
+                            'MIERCOLES' => 2,
+                            'JUEVES'    => 3,
+                            'VIERNES'   => 4,
+                            'SABADO'    => 5,
+                            'DOMINGO'   => 6
+                        ];
+                        $diaNombreUpper = strtoupper(trim($diaNombre)); // Asegurar mayúsculas y sin espacios
+                        
+                        // Manejo de tildes si fuera necesario (aunque en BD parece estar sin tildes o en mayúsculas simples)
+                        // Si 'MIERCOLES' tiene tilde en BD, ajustar aquí. Asumimos sin tilde por el output anterior.
+                        
+                        if (isset($mapaDias[$diaNombreUpper])) {
+                            $weekdayIndex = $mapaDias[$diaNombreUpper];
+
+                            $stmtCancel = $conexion->prepare("
+                                UPDATE reservas 
+                                SET estado_reserva = 'CANCELADA', 
+                                    cancelado_at = NOW(),
+                                    updated_at = NOW()
+                                WHERE WEEKDAY(fecha) = :weekday
+                                  AND estado_reserva IN ('PENDIENTE', 'EN_USO')
+                                  AND fecha >= CURDATE()
+                            ");
+                            $stmtCancel->execute(['weekday' => $weekdayIndex]);
+                        }
+                    }
+                }
+
+                $stmtUpd->execute([
+                    'apertura' => $apertura . ':00',
+                    'cierre'   => $cierre . ':00',
+                    'estado'   => $estado,
+                    'id'       => $id,
+                ]);
+            }
+
+            if (empty($errores)) {
+                $conexion->commit();
+                $exito = 'Horarios actualizados correctamente.';
+            } else {
+                $conexion->rollBack();
+            }
+        } catch (PDOException $e) {
+            if ($conexion->inTransaction()) {
+                $conexion->rollBack();
+            }
+            $errores[] = 'Error al guardar los horarios.';
+        }
+    }
+}
+
+// Cargar horarios
+$horarios = [];
+try {
+    $stmt = $conexion->query('SELECT id, dia, hora_apertura, hora_cierre, estado FROM horarios ORDER BY id ASC');
+    $horarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $horarios = [];
+}
+
+$pageTitle = 'Horarios';
+require_once __DIR__ . '/header_admin.php';
+
+// Obtener espacios para mostrar en la vista
+$espacios = [];
+try {
+    $stmt = $conexion->query('SELECT id, nombre FROM espacios WHERE estado = "ACTIVO" ORDER BY nombre ASC');
+    $espacios = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $espacios = [];
+}
+
+// Obtener reservas de hoy para mostrar ocupación
+$reservasHoy = [];
+try {
+    $hoy = date('Y-m-d');
+    $stmt = $conexion->prepare("
+        SELECT r.id, r.espacio_id, r.hora_inicio, r.hora_fin, r.estado_reserva, e.nombre
+        FROM reservas r
+        INNER JOIN espacios e ON e.id = r.espacio_id
+        WHERE r.fecha = :fecha AND r.estado_reserva IN ('EN_USO', 'PENDIENTE')
+        ORDER BY r.hora_inicio ASC
+    ");
+    $stmt->execute(['fecha' => $hoy]);
+    $reservasHoy = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $reservasHoy = [];
+}
+?>
+
+<div class="container-fluid py-5">
+    <div class="row mb-4">
+        <div class="col-12">
+            <h1 class="mb-0" style="color:var(--pucesa-azul);">Configurar Horarios de Biblioteca</h1>
+            <p class="text-muted small mt-2">Establece los horarios de apertura y cierre para cada día de la semana.</p>
+        </div>
+    </div>
+
+    <?php if ($exito): ?>
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <strong>Éxito:</strong> <?php echo htmlspecialchars($exito, ENT_QUOTES, 'UTF-8'); ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php endif; ?>
+
+    <?php if (!empty($errores)): ?>
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <strong>Errores encontrados:</strong>
+            <ul class="mb-0 mt-2">
+            <?php foreach ($errores as $e): ?>
+                <li><?php echo htmlspecialchars($e, ENT_QUOTES, 'UTF-8'); ?></li>
+            <?php endforeach; ?>
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php endif; ?>
+
+    <!-- SECCIÓN DE CONFIGURACIÓN DE HORARIOS -->
+    <div class="row mb-5">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header p-4" style="background-color: var(--pucesa-azul); color: white;">
+                    <h5 class="mb-0 fw-bold">Horarios por Día</h5>
+                </div>
+                <div class="card-body p-4">
+                    <form method="POST" id="formHorarios">
+                        <input type="hidden" name="accion" value="guardar">
+
+                        <div class="row">
+                        <?php if (!empty($horarios)): ?>
+                            <?php 
+                                $colores = [
+                                    'LUNES'     => '#0A2874',
+                                    'MARTES'    => '#2C6488',
+                                    'MIERCOLES' => '#003B8C',
+                                    'JUEVES'    => '#0A2874',
+                                    'VIERNES'   => '#2C6488',
+                                    'SABADO'    => '#003B8C',
+                                    'DOMINGO'   => '#0A2874'
+                                ];
+                            ?>
+                            <?php foreach ($horarios as $h): ?>
+                                <?php
+                                    $apertura = substr($h['hora_apertura'], 0, 5);
+                                    $cierre   = substr($h['hora_cierre'], 0, 5);
+                                    $diaNorm  = strtoupper(trim($h['dia']));
+                                    $color    = $colores[$diaNorm] ?? '#0A2874';
+                                    $esActivo = $h['estado'] === 'ACTIVO';
+                                    $idInput  = (int)$h['id'];
+                                ?>
+                                <div class="col-lg-4 col-md-6 mb-4">
+                                    <div class="card border-0 shadow-sm h-100 horario-card">
+                                        <div class="card-header text-white py-3" style="background-color: <?php echo htmlspecialchars($color); ?>;">
+                                            <div class="d-flex justify-content-between align-items-center">
+                                                <h5 class="mb-0 fw-bold"><?php echo htmlspecialchars($h['dia'], ENT_QUOTES, 'UTF-8'); ?></h5>
+                                                <span class="badge bg-light text-dark small fw-bold">ID: <?php echo $idInput; ?></span>
+                                            </div>
+                                        </div>
+                                        <div class="card-body">
+                                            <div class="mb-4">
+                                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">Hora de Apertura</label>
+                                                <div class="input-group">
+                                                    <input type="time" 
+                                                           name="hora_apertura[<?php echo $idInput; ?>]"
+                                                           value="<?php echo htmlspecialchars($apertura); ?>"
+                                                           class="form-control tiempo-apertura"
+                                                           data-id="<?php echo $idInput; ?>"
+                                                           required>
+                                                    <span class="input-group-text bg-light fw-bold" style="color: var(--pucesa-azul);">
+                                                        <?php echo htmlspecialchars($apertura); ?>
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div class="mb-4">
+                                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">Hora de Cierre</label>
+                                                <div class="input-group">
+                                                    <input type="time" 
+                                                           name="hora_cierre[<?php echo $idInput; ?>]"
+                                                           value="<?php echo htmlspecialchars($cierre); ?>"
+                                                           class="form-control tiempo-cierre"
+                                                           data-id="<?php echo $idInput; ?>"
+                                                           required>
+                                                    <span class="input-group-text bg-light fw-bold" style="color: var(--pucesa-azul);">
+                                                        <?php echo htmlspecialchars($cierre); ?>
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div class="mb-4 p-3 rounded" style="background-color: #f8f9fa; border-left: 4px solid <?php echo htmlspecialchars($color); ?>;">
+                                                <div class="d-flex justify-content-between">
+                                                    <span class="text-muted small fw-bold">Duración:</span>
+                                                    <strong class="duracion" style="color: var(--pucesa-azul);" data-apertura="<?php echo htmlspecialchars($apertura); ?>" data-cierre="<?php echo htmlspecialchars($cierre); ?>">
+                                                        <?php 
+                                                            $ap = DateTime::createFromFormat('H:i', $apertura);
+                                                            $ci = DateTime::createFromFormat('H:i', $cierre);
+                                                            if ($ap && $ci) {
+                                                                $diff = $ci->diff($ap);
+                                                                echo $diff->h . 'h ' . $diff->i . 'm';
+                                                            }
+                                                        ?>
+                                                    </strong>
+                                                </div>
+                                            </div>
+                                            <div class="mb-3">
+                                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">Estado</label>
+                                                <div class="btn-group w-100" role="group">
+                                                    <input type="radio" 
+                                                           class="btn-check estado-radio" 
+                                                           name="estado[<?php echo $idInput; ?>]" 
+                                                           id="estado_activo_<?php echo $idInput; ?>" 
+                                                           value="ACTIVO" 
+                                                           <?php echo $esActivo ? 'checked' : ''; ?>>
+                                                    <label class="btn btn-outline-success fw-bold" for="estado_activo_<?php echo $idInput; ?>">
+                                                        Activo
+                                                    </label>
+                                                    <input type="radio" 
+                                                           class="btn-check estado-radio" 
+                                                           name="estado[<?php echo $idInput; ?>]" 
+                                                           id="estado_inactivo_<?php echo $idInput; ?>" 
+                                                           value="INACTIVO" 
+                                                           <?php echo !$esActivo ? 'checked' : ''; ?>>
+                                                    <label class="btn btn-outline-danger fw-bold" for="estado_inactivo_<?php echo $idInput; ?>">
+                                                        Inactivo
+                                                    </label>
+                                                </div>
+                                            </div>
+                                            <div class="alert alert-sm mt-3 mb-0 p-3" id="disponibilidad-<?php echo $idInput; ?>"
+                                                 style="background-color: <?php echo $esActivo ? '#e8f5e9' : '#ffebee'; ?>; border: 2px solid <?php echo $esActivo ? '#4caf50' : '#f44336'; ?>; border-radius: 8px;">
+                                                <small style="color: <?php echo $esActivo ? '#2e7d32' : '#c62828'; ?>; font-weight: 600;">
+                                                    <?php if ($esActivo): ?>
+                                                        Abierto de <?php echo htmlspecialchars($apertura); ?> a <?php echo htmlspecialchars($cierre); ?>
+                                                    <?php else: ?>
+                                                        Cerrado - No se aceptan reservas
+                                                    <?php endif; ?>
+                                                </small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <div class="col-12">
+                                <div class="alert alert-info text-center py-5">
+                                    <h5>No hay horarios configurados</h5>
+                                    <p class="text-muted mb-0">Por favor, contacte al administrador del sistema.</p>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+                        </div>
+
+                        <div class="row mt-4">
+                            <div class="col-12">
+                                <div class="d-flex gap-2 justify-content-center">
+                                    <button type="submit" class="btn btn-lg fw-bold px-5" style="background-color: var(--pucesa-azul); color: white; border: none;">
+                                        Guardar cambios
+                                    </button>
+                                    <a href="/biblioteca_pucesa/admin/dashboard.php" class="btn btn-lg btn-outline-secondary px-5 fw-bold">
+                                        Volver al Dashboard
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN DE VISUALIZACIÓN SEMANAL -->
+    <div class="row">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header p-4" style="background-color: var(--pucesa-azul); color: white;">
+                    <h5 class="mb-0 fw-bold">Vista Semanal de Espacios (Hoy: <?php echo date('d/m/Y'); ?>)</h5>
+                </div>
+                <div class="card-body p-4">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover schedule-table">
+                            <thead style="background-color: #f8f9fa;">
+                                <tr>
+                                    <th class="text-center fw-bold" style="color: var(--pucesa-azul); min-width: 80px;">Hora</th>
+                                    <?php foreach (['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'] as $dia): ?>
+                                        <th class="text-center fw-bold" style="color: var(--pucesa-azul);"><?php echo substr($dia, 0, 3); ?></th>
+                                    <?php endforeach; ?>
+                                </tr>
+                            </thead>
+                            <tbody>
+                            <?php
+                                // Generar tabla de horarios cada 30 minutos
+                                $horaInicio = 6; // 6:00 AM
+                                $horaFin = 22;   // 10:00 PM
+                                
+                                for ($hora = $horaInicio; $hora < $horaFin; $hora++) {
+                                    for ($minuto = 0; $minuto < 60; $minuto += 30) {
+                                        $horaFormato = str_pad($hora, 2, '0', STR_PAD_LEFT) . ':' . str_pad($minuto, 2, '0', STR_PAD_LEFT);
+                                        ?>
+                                        <tr class="time-row">
+                                            <td class="text-center fw-bold small" style="color: var(--pucesa-azul); background-color: #f8f9fa;">
+                                                <?php echo $horaFormato; ?>
+                                            </td>
+                                            <?php foreach (['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'] as $dia): ?>
+                                                <td class="day-cell p-2" style="height: 60px; background-color: #fff;">
+                                                    <div class="space-status small">
+                                                        <?php
+                                                            // Verificar si hay reservas en esta hora para este día
+                                                            $espaciosDisponibles = count($espacios);
+                                                            $espaciosOcupados = 0;
+                                                            
+                                                            foreach ($reservasHoy as $res) {
+                                                                $horaInicio = substr($res['hora_inicio'], 0, 5);
+                                                                $horaFin = substr($res['hora_fin'], 0, 5);
+                                                                
+                                                                if ($horaFormato >= $horaInicio && $horaFormato < $horaFin) {
+                                                                    $espaciosOcupados++;
+                                                                }
+                                                            }
+                                                            
+                                                            $espaciosLibres = $espaciosDisponibles - $espaciosOcupados;
+                                                            
+                                                            if ($espaciosOcupados > 0) {
+                                                                echo '<span class="badge bg-danger">Ocupado: ' . $espaciosOcupados . '</span>';
+                                                            } else {
+                                                                echo '<span class="badge bg-success">Disponible: ' . $espaciosLibres . '</span>';
+                                                            }
+                                                        ?>
+                                                    </div>
+                                                </td>
+                                            <?php endforeach; ?>
+                                        </tr>
+                                        <?php
+                                    }
+                                }
+                            ?>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Leyenda -->
+                    <div class="mt-4 d-flex gap-4 justify-content-center flex-wrap">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-success">Disponible</span>
+                            <small class="text-muted">Espacios listos para reservar</small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-danger">Ocupado</span>
+                            <small class="text-muted">Espacios en uso o con reserva pendiente</small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-secondary">Cerrado</span>
+                            <small class="text-muted">Biblioteca cerrada</small>
+                        </div>
+                    </div>
+
+                    <!-- Info de espacios -->
+                    <div class="mt-5 p-4 rounded" style="background-color: #f8f9fa;">
+                        <h6 class="fw-bold mb-3" style="color: var(--pucesa-azul);">Espacios Configurados (<?php echo count($espacios); ?>)</h6>
+                        <div class="row">
+                        <?php foreach ($espacios as $esp): ?>
+                            <div class="col-md-4 col-lg-3 mb-3">
+                                <div class="p-3 rounded" style="border-left: 4px solid var(--pucesa-azul); background-color: white;">
+                                    <small class="fw-bold d-block" style="color: var(--pucesa-azul);"><?php echo htmlspecialchars($esp['nombre'], ENT_QUOTES, 'UTF-8'); ?></small>
+                                    <small class="text-muted d-block">ID: <?php echo $esp['id']; ?></small>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .horario-card {
+        border-radius: 12px;
+        transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    
+    .horario-card:hover {
+        transform: translateY(-5px);
+        box-shadow: 0 8px 24px rgba(10, 40, 116, 0.15) !important;
+    }
+
+    .form-control {
+        border-radius: 8px;
+        border: 2px solid #e9ecef;
+        font-size: 0.95rem;
+    }
+    
+    .form-control:focus {
+        border-color: var(--pucesa-azul);
+        box-shadow: 0 0 0 0.2rem rgba(10, 40, 116, 0.15);
+    }
+    
+    .input-group-text {
+        border-radius: 0 8px 8px 0;
+        border: 2px solid #e9ecef;
+        border-left: none;
+    }
+    
+    .btn-group .btn {
+        border-radius: 8px;
+        flex: 1;
+        transition: all 0.3s ease;
+        border-width: 2px;
+    }
+    
+    .btn-check:checked + .btn {
+        transform: scale(1.02);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    }
+
+    .schedule-table {
+        font-size: 0.85rem;
+    }
+
+    .schedule-table th {
+        border: 1px solid #dee2e6;
+        color: var(--pucesa-azul);
+        font-weight: 600;
+    }
+
+    .schedule-table td {
+        border: 1px solid #dee2e6;
+        vertical-align: middle;
+    }
+
+    .time-row:hover {
+        background-color: #f8f9fa;
+    }
+
+    .day-cell {
+        text-align: center;
+        transition: background-color 0.2s ease;
+    }
+
+    .day-cell:hover {
+        background-color: #f0f7ff;
+    }
+
+    .badge {
+        font-size: 0.75rem;
+        padding: 0.35rem 0.6rem;
+    }
+
+    .card-header {
+        border-radius: 12px 12px 0 0 !important;
+    }
+
+    @media (max-width: 768px) {
+        .schedule-table {
+            font-size: 0.75rem;
+        }
+
+        .schedule-table th,
+        .schedule-table td {
+            padding: 0.4rem !important;
+        }
+    }
+</style>
+
+<script>
+// Actualizar duración cuando cambian las horas
+document.querySelectorAll('.tiempo-apertura, .tiempo-cierre').forEach(input => {
+    input.addEventListener('change', function() {
+        const id = this.dataset.id;
+        const apertura = document.querySelector(`.tiempo-apertura[data-id="${id}"]`).value;
+        const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+        
+        if (apertura && cierre) {
+            if (apertura >= cierre) {
+                alert('Error: La hora de apertura debe ser menor que la de cierre');
+                this.value = '';
+                return;
+            }
+            
+            const [apHora, apMin] = apertura.split(':').map(Number);
+            const [ciHora, ciMin] = cierre.split(':').map(Number);
+            const apMinutos = apHora * 60 + apMin;
+            const ciMinutos = ciHora * 60 + ciMin;
+            const duracionMinutos = ciMinutos - apMinutos;
+            const horas = Math.floor(duracionMinutos / 60);
+            const minutos = duracionMinutos % 60;
+            
+            const durationElements = document.querySelectorAll(`.duracion[data-apertura="${apertura}"][data-cierre="${cierre}"]`);
+            durationElements.forEach(el => {
+                el.textContent = `${horas}h ${minutos}m`;
+            });
+
+            const disponibilidad = document.querySelector(`#disponibilidad-${id}`);
+            if (disponibilidad) {
+                const estado = document.querySelector(`input[name="estado[${id}]"]:checked`).value;
+                if (estado === 'ACTIVO') {
+                    disponibilidad.style.backgroundColor = '#e8f5e9';
+                    disponibilidad.style.borderColor = '#4caf50';
+                    disponibilidad.querySelector('small').style.color = '#2e7d32';
+                    disponibilidad.querySelector('small').textContent = `Abierto de ${apertura} a ${cierre}`;
+                }
+            }
+        }
+    });
+});
+
+// Actualizar visualización de estado
+document.querySelectorAll('.estado-radio').forEach(radio => {
+    radio.addEventListener('change', function() {
+        const matches = this.id.match(/\d+/);
+        const id = matches ? matches[0] : null;
+        const isActivo = this.value === 'ACTIVO';
+        const disponibilidad = document.querySelector(`#disponibilidad-${id}`);
+        
+        if (disponibilidad) {
+            const apertura = document.querySelector(`.tiempo-apertura[data-id="${id}"]`).value;
+            const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+            
+            if (isActivo) {
+                disponibilidad.style.backgroundColor = '#e8f5e9';
+                disponibilidad.style.borderColor = '#4caf50';
+                disponibilidad.querySelector('small').style.color = '#2e7d32';
+                disponibilidad.querySelector('small').textContent = `Abierto de ${apertura} a ${cierre}`;
+            } else {
+                disponibilidad.style.backgroundColor = '#ffebee';
+                disponibilidad.style.borderColor = '#f44336';
+                disponibilidad.querySelector('small').style.color = '#c62828';
+                disponibilidad.querySelector('small').textContent = 'Cerrado - No se aceptan reservas';
+            }
+        }
+    });
+});
+
+// Validación del formulario antes de enviar
+document.getElementById('formHorarios').addEventListener('submit', function(e) {
+    let esValido = true;
+    document.querySelectorAll('.tiempo-apertura').forEach(input => {
+        const id = input.dataset.id;
+        const apertura = input.value;
+        const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+        
+        if (!apertura || !cierre) {
+            esValido = false;
+            input.classList.add('is-invalid');
+        } else if (apertura >= cierre) {
+            esValido = false;
+            alert(`Error en día ID ${id}: La apertura debe ser menor que el cierre`);
+        } else {
+            input.classList.remove('is-invalid');
+        }
+    });
+    
+    if (!esValido) {
+        e.preventDefault();
+    }
+});
+</script>
+
+<?php require_once __DIR__ . '/footer_admin.php'; ?>
+
+    <?php if ($exito): ?>
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <strong>Éxito:</strong> <?php echo htmlspecialchars($exito, ENT_QUOTES, 'UTF-8'); ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php endif; ?>
+
+    <?php if (!empty($errores)): ?>
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <strong>Errores encontrados:</strong>
+            <ul class="mb-0 mt-2">
+            <?php foreach ($errores as $e): ?>
+                <li><?php echo htmlspecialchars($e, ENT_QUOTES, 'UTF-8'); ?></li>
+            <?php endforeach; ?>
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php endif; ?>
+
+    <form method="POST" id="formHorarios">
+        <input type="hidden" name="accion" value="guardar">
+
+        <div class="row">
+        <?php if (!empty($horarios)): ?>
+            <?php 
+                $colores = [
+                    'LUNES'     => '#0A2874',
+                    'MARTES'    => '#2C6488',
+                    'MIERCOLES' => '#003B8C',
+                    'JUEVES'    => '#0A2874',
+                    'VIERNES'   => '#2C6488',
+                    'SABADO'    => '#003B8C',
+                    'DOMINGO'   => '#0A2874'
+                ];
+            ?>
+            <?php foreach ($horarios as $h): ?>
+                <?php
+                    $apertura = substr($h['hora_apertura'], 0, 5);
+                    $cierre   = substr($h['hora_cierre'], 0, 5);
+                    $diaNorm  = strtoupper(trim($h['dia']));
+                    $color    = $colores[$diaNorm] ?? '#0A2874';
+                    $esActivo = $h['estado'] === 'ACTIVO';
+                    $idInput  = (int)$h['id'];
+                ?>
+                <div class="col-lg-4 col-md-6 mb-4">
+                    <div class="card border-0 shadow-sm h-100 overflow-hidden horario-card" style="transition: all 0.3s ease;">
+                        <!-- Header del día -->
+                        <div class="card-header text-white py-3" style="background-color: <?php echo htmlspecialchars($color); ?>;">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <h5 class="mb-0 fw-bold"><?php echo htmlspecialchars($h['dia'], ENT_QUOTES, 'UTF-8'); ?></h5>
+                                <span class="badge bg-light text-dark small fw-bold">ID: <?php echo $idInput; ?></span>
+                            </div>
+                        </div>
+
+                        <!-- Body del card -->
+                        <div class="card-body">
+                            <!-- Hora de Apertura -->
+                            <div class="mb-4">
+                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">
+                                    Hora de Apertura
+                                </label>
+                                <div class="input-group">
+                                    <input type="time" 
+                                           name="hora_apertura[<?php echo $idInput; ?>]"
+                                           value="<?php echo htmlspecialchars($apertura); ?>"
+                                           class="form-control tiempo-apertura"
+                                           data-id="<?php echo $idInput; ?>"
+                                           required>
+                                    <span class="input-group-text bg-light fw-bold" style="color: var(--pucesa-azul);">
+                                        <?php echo htmlspecialchars($apertura); ?>
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Hora de Cierre -->
+                            <div class="mb-4">
+                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">
+                                    Hora de Cierre
+                                </label>
+                                <div class="input-group">
+                                    <input type="time" 
+                                           name="hora_cierre[<?php echo $idInput; ?>]"
+                                           value="<?php echo htmlspecialchars($cierre); ?>"
+                                           class="form-control tiempo-cierre"
+                                           data-id="<?php echo $idInput; ?>"
+                                           required>
+                                    <span class="input-group-text bg-light fw-bold" style="color: var(--pucesa-azul);">
+                                        <?php echo htmlspecialchars($cierre); ?>
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Duración calculada -->
+                            <div class="mb-4 p-3 rounded" style="background-color: #f8f9fa; border-left: 4px solid <?php echo htmlspecialchars($color); ?>;">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <span class="text-muted small fw-bold">Duración:</span>
+                                    <strong class="duracion" style="color: var(--pucesa-azul);" data-apertura="<?php echo htmlspecialchars($apertura); ?>" data-cierre="<?php echo htmlspecialchars($cierre); ?>">
+                                        <?php 
+                                            $ap = DateTime::createFromFormat('H:i', $apertura);
+                                            $ci = DateTime::createFromFormat('H:i', $cierre);
+                                            if ($ap && $ci) {
+                                                $diff = $ci->diff($ap);
+                                                echo $diff->h . 'h ' . $diff->i . 'm';
+                                            }
+                                        ?>
+                                    </strong>
+                                </div>
+                            </div>
+
+                            <!-- Estado Activo/Inactivo -->
+                            <div class="mb-3">
+                                <label class="form-label fw-bold small" style="color: var(--pucesa-azul);">
+                                    Estado
+                                </label>
+                                <div class="btn-group w-100" role="group">
+                                    <input type="radio" 
+                                           class="btn-check estado-radio" 
+                                           name="estado[<?php echo $idInput; ?>]" 
+                                           id="estado_activo_<?php echo $idInput; ?>" 
+                                           value="ACTIVO" 
+                                           <?php echo $esActivo ? 'checked' : ''; ?>>
+                                    <label class="btn btn-outline-success fw-bold" for="estado_activo_<?php echo $idInput; ?>">
+                                        Activo
+                                    </label>
+
+                                    <input type="radio" 
+                                           class="btn-check estado-radio" 
+                                           name="estado[<?php echo $idInput; ?>]" 
+                                           id="estado_inactivo_<?php echo $idInput; ?>" 
+                                           value="INACTIVO" 
+                                           <?php echo !$esActivo ? 'checked' : ''; ?>>
+                                    <label class="btn btn-outline-danger fw-bold" for="estado_inactivo_<?php echo $idInput; ?>">
+                                        Inactivo
+                                    </label>
+                                </div>
+                            </div>
+
+                            <!-- Indicador visual de disponibilidad -->
+                            <div class="alert alert-sm mt-3 mb-0 p-3" id="disponibilidad-<?php echo $idInput; ?>"
+                                 style="background-color: <?php echo $esActivo ? '#e8f5e9' : '#ffebee'; ?>; border: 2px solid <?php echo $esActivo ? '#4caf50' : '#f44336'; ?>; border-radius: 8px;">
+                                <small style="color: <?php echo $esActivo ? '#2e7d32' : '#c62828'; ?>; font-weight: 600;">
+                                    <?php if ($esActivo): ?>
+                                        Abierto de <?php echo htmlspecialchars($apertura); ?> a <?php echo htmlspecialchars($cierre); ?>
+                                    <?php else: ?>
+                                        Cerrado - No se aceptan reservas
+                                    <?php endif; ?>
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        <?php else: ?>
+            <div class="col-12">
+                <div class="alert alert-info text-center py-5">
+                    <h5>No hay horarios configurados</h5>
+                    <p class="text-muted mb-0">Por favor, contacte al administrador del sistema.</p>
+                </div>
+            </div>
+        <?php endif; ?>
+        </div>
+
+        <!-- Botones de acción -->
+        <div class="row mt-5">
+            <div class="col-12">
+                <div class="d-flex gap-2 justify-content-center">
+                    <button type="submit" class="btn btn-lg fw-bold px-5" style="background-color: var(--pucesa-azul); color: white; border: none;">
+                        Guardar cambios
+                    </button>
+                    <a href="/biblioteca_pucesa/admin/dashboard.php" class="btn btn-lg btn-outline-secondary px-5 fw-bold">
+                        Volver al Dashboard
+                    </a>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+<style>
+    .horario-card {
+        border-radius: 12px;
+        transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    
+    .horario-card:hover {
+        transform: translateY(-5px);
+        box-shadow: 0 8px 24px rgba(10, 40, 116, 0.15) !important;
+    }
+    
+    .form-control {
+        border-radius: 8px;
+        border: 2px solid #e9ecef;
+        font-size: 0.95rem;
+    }
+    
+    .form-control:focus {
+        border-color: var(--pucesa-azul);
+        box-shadow: 0 0 0 0.2rem rgba(10, 40, 116, 0.15);
+    }
+    
+    .input-group-text {
+        border-radius: 0 8px 8px 0;
+        border: 2px solid #e9ecef;
+        border-left: none;
+    }
+    
+    .btn-group {
+        display: flex;
+        gap: 0;
+    }
+    
+    .btn-group .btn {
+        border-radius: 8px;
+        flex: 1;
+        transition: all 0.3s ease;
+        border-width: 2px;
+    }
+    
+    .btn-check:checked + .btn {
+        transform: scale(1.02);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    }
+
+    .alert-sm {
+        padding: 0.75rem !important;
+        border-radius: 8px !important;
+        margin-bottom: 0 !important;
+    }
+
+    .card-header {
+        border-radius: 12px 12px 0 0 !important;
+    }
+
+    @media (max-width: 768px) {
+        .col-lg-4 {
+            margin-bottom: 1.5rem;
+        }
+    }
+</style>
+
+<script>
+// Actualizar duración cuando cambian las horas
+document.querySelectorAll('.tiempo-apertura, .tiempo-cierre').forEach(input => {
+    input.addEventListener('change', function() {
+        const id = this.dataset.id;
+        const apertura = document.querySelector(`.tiempo-apertura[data-id="${id}"]`).value;
+        const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+        
+        if (apertura && cierre) {
+            if (apertura >= cierre) {
+                alert('Error: La hora de apertura debe ser menor que la de cierre');
+                this.value = '';
+                return;
+            }
+            
+            // Calcular duración
+            const [apHora, apMin] = apertura.split(':').map(Number);
+            const [ciHora, ciMin] = cierre.split(':').map(Number);
+            const apMinutos = apHora * 60 + apMin;
+            const ciMinutos = ciHora * 60 + ciMin;
+            const duracionMinutos = ciMinutos - apMinutos;
+            const horas = Math.floor(duracionMinutos / 60);
+            const minutos = duracionMinutos % 60;
+            
+            // Actualizar duración
+            const durationElements = document.querySelectorAll(`.duracion[data-apertura="${apertura}"][data-cierre="${cierre}"]`);
+            durationElements.forEach(el => {
+                el.textContent = `${horas}h ${minutos}m`;
+            });
+
+            // Actualizar indicador de disponibilidad
+            const disponibilidad = document.querySelector(`#disponibilidad-${id}`);
+            if (disponibilidad) {
+                const estado = document.querySelector(`input[name="estado[${id}]"]:checked`).value;
+                if (estado === 'ACTIVO') {
+                    disponibilidad.style.backgroundColor = '#e8f5e9';
+                    disponibilidad.style.borderColor = '#4caf50';
+                    disponibilidad.querySelector('small').style.color = '#2e7d32';
+                    disponibilidad.querySelector('small').textContent = `Abierto de ${apertura} a ${cierre}`;
+                }
+            }
+        }
+    });
+});
+
+// Actualizar visualización de estado
+document.querySelectorAll('.estado-radio').forEach(radio => {
+    radio.addEventListener('change', function() {
+        const matches = this.id.match(/\d+/);
+        const id = matches ? matches[0] : null;
+        const isActivo = this.value === 'ACTIVO';
+        const disponibilidad = document.querySelector(`#disponibilidad-${id}`);
+        
+        if (disponibilidad) {
+            const apertura = document.querySelector(`.tiempo-apertura[data-id="${id}"]`).value;
+            const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+            
+            if (isActivo) {
+                disponibilidad.style.backgroundColor = '#e8f5e9';
+                disponibilidad.style.borderColor = '#4caf50';
+                disponibilidad.querySelector('small').style.color = '#2e7d32';
+                disponibilidad.querySelector('small').textContent = `Abierto de ${apertura} a ${cierre}`;
+            } else {
+                disponibilidad.style.backgroundColor = '#ffebee';
+                disponibilidad.style.borderColor = '#f44336';
+                disponibilidad.querySelector('small').style.color = '#c62828';
+                disponibilidad.querySelector('small').textContent = 'Cerrado - No se aceptan reservas';
+            }
+        }
+    });
+});
+
+// Validación del formulario antes de enviar
+document.getElementById('formHorarios').addEventListener('submit', function(e) {
+    let esValido = true;
+    document.querySelectorAll('.tiempo-apertura').forEach(input => {
+        const id = input.dataset.id;
+        const apertura = input.value;
+        const cierre = document.querySelector(`.tiempo-cierre[data-id="${id}"]`).value;
+        
+        if (!apertura || !cierre) {
+            esValido = false;
+            input.classList.add('is-invalid');
+        } else if (apertura >= cierre) {
+            esValido = false;
+            alert(`Error en día ID ${id}: La apertura debe ser menor que el cierre`);
+        } else {
+            input.classList.remove('is-invalid');
+        }
+    });
+    
+    if (!esValido) {
+        e.preventDefault();
+    }
+});
+</script>
+
+<?php require_once __DIR__ . '/footer_admin.php'; ?>
+

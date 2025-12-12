@@ -1,0 +1,471 @@
+/* estilos.css - Estilos globales SRB (Sistema de Reservas de Bibliotecas PUCE-SA)
+   Paleta oficial PUCE-SA (AZUL):
+   Azul PUCE: #0A2874
+   Azul claro institucional: #2C6488
+   Azul secundario: #003B8C
+   Gris: #4D4D4D
+   Blanco: #FFFFFF
+   Negro suave: #111111
+*/
+
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;600;700&display=swap');
+:root {
+  /* Paleta principal */
+  --puce-azul: #0A2874;
+  --puce-azul-claro: #2C6488;
+  --puce-azul-sec: #003B8C;
+
+  --puce-gris: #4D4D4D;
+  --puce-blanco: #FFFFFF;
+  --puce-negro: #111111;
+
+  /* Alias para compatibilidad con tus páginas antiguas */
+  --pucesa-azul: #0A2874;
+  --pucesa-azul-claro: #2C6488;
+  --pucesa-azul-sec: #003B8C;
+  --pucesa-gris: #4D4D4D;
+  --pucesa-blanco: #FFFFFF;
+  --pucesa-negro: #111111;
+
+  --puce-shadow-sm: 0 2px 4px rgba(0,0,0,.08);
+  --puce-shadow-md: 0 4px 12px rgba(0,0,0,.12);
+
+  --puce-radius-sm: .35rem;
+  --puce-radius-md: .65rem;
+  --puce-radius-full: 999px;
+
+  --puce-transition: .18s cubic-bezier(.4,.0,.2,1);
+
+  /* Gradiente institucional */
+  --puce-gradient: linear-gradient(135deg, #0A2874 0%, #2C6488 100%);
+}
+
+html { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: inherit; }
+
+body {
+  font-family: 'Roboto', system-ui, -apple-system, "Segoe UI", Oxygen, Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 400;
+  margin: 0;
+  padding: 0;
+  background: #f7f9f8;
+  color: var(--puce-negro);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* TITULOS */
+h1,h2,h3,h4,h5 {
+  font-weight: 600;
+  color: var(--puce-azul);
+}
+p { line-height: 1.5; }
+
+/* Utilidades */
+.text-muted { color: #6c757d!important; }
+.link-clean { text-decoration: none; color: inherit; }
+.link-clean:hover { color: var(--puce-azul); }
+
+/* Botones */
+.btn-puce {
+  background: var(--puce-azul);
+  border: 1px solid var(--puce-azul);
+  color: var(--puce-blanco);
+  padding: .55rem 1.1rem;
+  font-weight: 500;
+  border-radius: var(--puce-radius-sm);
+  cursor: pointer;
+  transition: var(--puce-transition);
+}
+.btn-puce:hover, .btn-puce:focus {
+  background: var(--puce-azul-claro);
+  border-color: var(--puce-azul-claro);
+  color: var(--puce-blanco);
+  box-shadow: 0 0 0 3px rgba(42,100,136,.25);
+}
+.btn-puce:active { filter: brightness(.95); }
+
+.btn-outline-puce {
+  background: transparent;
+  border: 1px solid var(--puce-azul);
+  color: var(--puce-azul);
+  padding: .55rem 1.1rem;
+  font-weight: 500;
+  border-radius: var(--puce-radius-sm);
+  cursor: pointer;
+  transition: var(--puce-transition);
+}
+.btn-outline-puce:hover, .btn-outline-puce:focus {
+  background: var(--puce-azul);
+  color: var(--puce-blanco);
+  box-shadow: 0 0 0 3px rgba(10,40,116,.30);
+}
+.btn-outline-puce:active { filter: brightness(.95); }
+
+/* Cards */
+.card-puce {
+  background: var(--puce-blanco);
+  border: 1px solid rgba(0,0,0,.08);
+  border-radius: var(--puce-radius-md);
+  padding: 1.25rem 1.25rem 1.35rem;
+  box-shadow: var(--puce-shadow-sm);
+  transition: var(--puce-transition);
+}
+.card-puce:hover {
+  box-shadow: var(--puce-shadow-md);
+  transform: translateY(-2px);
+}
+.card-puce h2, .card-puce h3 { margin-top: 0; }
+
+/* Navbar */
+.navbar-puce {
+  background: var(--puce-gradient);
+  color: var(--puce-blanco);
+  padding: .7rem 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  box-shadow: var(--puce-shadow-md);
+}
+.navbar-puce .brand {
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: .5px;
+  color: var(--puce-blanco);
+}
+.navbar-puce a {
+  color: var(--puce-blanco);
+  text-decoration: none;
+  font-size: .95rem;
+  font-weight: 500;
+  position: relative;
+  padding: .4rem .75rem;
+  border-radius: var(--puce-radius-sm);
+  transition: var(--puce-transition);
+}
+.navbar-puce a:hover {
+  background: rgba(255,255,255,.12);
+}
+.navbar-puce a.active {
+  background: rgba(255,255,255,.22);
+}
+.navbar-spacer { flex: 1; }
+
+/* Sidebar */
+.sidebar-puce {
+  width: 245px;
+  background: var(--puce-azul);
+  color: var(--puce-blanco);
+  min-height: 100vh;
+  padding: 1.1rem .95rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  box-shadow: var(--puce-shadow-md);
+}
+.sidebar-puce .sidebar-title {
+  font-size: .9rem;
+  text-transform: uppercase;
+  opacity: .85;
+  margin-bottom: .25rem;
+  letter-spacing: .5px;
+}
+.sidebar-puce a {
+  color: var(--puce-blanco);
+  text-decoration: none;
+  padding: .55rem .7rem;
+  border-radius: var(--puce-radius-sm);
+  font-size: .87rem;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  transition: var(--puce-transition);
+}
+.sidebar-puce a:hover { background: var(--puce-azul-claro); }
+.sidebar-puce a.active { background: var(--puce-azul-claro); font-weight: 600; }
+
+/* Layout helper for sidebar + content */
+.layout-with-sidebar { display: flex; }
+.layout-with-sidebar .content-area { flex: 1; padding: 1.5rem 1.75rem; }
+
+/* Tablas */
+.table-puce { width: 100%; border-collapse: collapse; background: var(--puce-blanco); }
+.table-puce thead th {
+  background: var(--puce-azul);
+  color: var(--puce-blanco);
+  text-align: left;
+  padding: .65rem .75rem;
+  font-weight: 600;
+  font-size: .85rem;
+  letter-spacing: .5px;
+}
+.table-puce tbody td {
+  padding: .6rem .75rem;
+  font-size: .85rem;
+  border-top: 1px solid rgba(0,0,0,.08);
+}
+.table-puce tbody tr { transition: var(--puce-transition); }
+.table-puce tbody tr:hover { background: rgba(10,40,116,.06); }
+.table-puce tbody tr td:first-child { font-weight: 500; }
+.table-puce caption { caption-side: top; font-weight: 600; padding: .5rem; }
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: #e3e7e6; }
+::-webkit-scrollbar-thumb {
+  background: var(--puce-azul);
+  border-radius: var(--puce-radius-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--puce-azul-claro);
+}
+
+/* Formularios */
+input[type=text],
+input[type=email],
+input[type=password],
+input[type=time],
+input[type=date],
+select {
+  border: 1px solid rgba(0,0,0,.2);
+  border-radius: var(--puce-radius-sm);
+  padding: .55rem .65rem;
+  font-size: .9rem;
+  width: 100%;
+  background: var(--puce-blanco);
+  transition: var(--puce-transition);
+}
+input:focus, select:focus {
+  outline: none;
+  border-color: var(--puce-azul);
+  box-shadow: 0 0 0 3px rgba(10,40,116,.25);
+}
+
+label {
+  font-size: .8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  color: var(--puce-gris);
+  margin-bottom: .25rem;
+  display: block;
+}
+
+/* Badges */
+.badge-puce {
+  background: var(--puce-azul);
+  color: var(--puce-blanco);
+  padding: .35rem .6rem;
+  border-radius: var(--puce-radius-full);
+  font-size: .65rem;
+  font-weight: 600;
+  letter-spacing: .5px;
+}
+.badge-puce-outline {
+  background: transparent;
+  border: 1px solid var(--puce-azul);
+  color: var(--puce-azul);
+  padding: .35rem .6rem;
+  border-radius: var(--puce-radius-full);
+  font-size: .65rem;
+  font-weight: 600;
+}
+
+/* Footer */
+.footer-puce {
+  text-align: center;
+  padding: 1.25rem .75rem;
+  font-size: .75rem;
+  color: var(--puce-gris);
+}
+.footer-puce a {
+  color: var(--puce-azul);
+  text-decoration: none;
+}
+.footer-puce a:hover { text-decoration: underline; }
+
+/* ============================================================
+   HU-08: ACCESIBILIDAD AA+
+   ============================================================ */
+
+/* Asegurar contraste mínimo (WCAG AA): 4.5:1 para texto normal */
+button, .btn, a, label {
+  color: var(--puce-azul-sec);
+}
+
+/* Focus visible para navegación por teclado */
+:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--puce-azul-claro);
+  outline-offset: 2px;
+}
+
+/* Botones con contraste mejorado */
+.btn-primary, .btn-success, .btn-danger {
+  font-weight: 600;
+  min-height: 44px; /* Tamaño mínimo para touch */
+}
+
+/* Inputs con tamaño accesible */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="date"],
+input[type="time"],
+select,
+textarea {
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 16px; /* Evita zoom en iOS */
+}
+
+/* Labels accesibles */
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 500;
+  color: var(--puce-negro);
+}
+
+/* Skip to content link (oculto pero accesible) */
+.skip-to-content {
+  position: absolute;
+  top: -40px;
+  left: 0;
+  background: var(--puce-azul);
+  color: white;
+  padding: 8px;
+  text-decoration: none;
+  z-index: 100;
+}
+
+.skip-to-content:focus {
+  top: 0;
+}
+
+/* ============================================================
+   HU-09: ICONOGRAFÍA EN INPUTS
+   ============================================================ */
+
+/* Contenedor de input con icono */
+.input-icon-wrapper {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+}
+
+.input-icon-wrapper input,
+.input-icon-wrapper select {
+  padding-left: 40px;
+  width: 100%;
+}
+
+.input-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--puce-gris);
+  font-size: 18px;
+}
+
+/* Input con icono derecho (para validación) */
+.input-valid {
+  border-color: #22c55e;
+  background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%2322c55e" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>');
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 20px;
+  padding-right: 40px;
+}
+
+.input-invalid {
+  border-color: #ef4444;
+  background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ef4444"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>');
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 20px;
+  padding-right: 40px;
+}
+
+/* Estilo mejorado para labels con iconos */
+.form-group-with-icon {
+  margin-bottom: 1rem;
+}
+
+.form-group-with-icon label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.form-group-with-icon .input-icon-label {
+  font-size: 20px;
+}
+
+/* Botones grandes y accesibles (HU-07 + HU-08) */
+.btn-large {
+  padding: 12px 24px;
+  font-size: 16px;
+  font-weight: 600;
+  min-height: 48px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-large:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.btn-large:active {
+  transform: translateY(0);
+}
+
+/* Tarjetas mejoradas para HU-07 */
+.card-accessible {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  padding: 20px;
+  transition: box-shadow 0.2s ease;
+}
+
+.card-accessible:hover {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.card-accessible h3 {
+  color: var(--puce-azul-sec);
+  margin-top: 0;
+  font-size: 18px;
+}
+
+.card-accessible p {
+  color: var(--puce-gris);
+  margin: 8px 0;
+}
+
+/* Responsivo básico */
+@media (max-width: 992px) {
+  .layout-with-sidebar { flex-direction: column; }
+  .sidebar-puce {
+    width: 100%;
+    min-height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .sidebar-puce a { flex: 1 1 auto; }
+  .layout-with-sidebar .content-area { padding: 1.25rem 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none!important; }
+}

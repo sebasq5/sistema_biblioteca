@@ -1,0 +1,271 @@
+<?php
+/**
+ * estudiante/mis_reservas.php – Versión Tailwind UI con soporta ACOMPAÑANTES
+ */
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/conexion.php';
+require_once __DIR__ . '/../includes/utilities.php';
+verificarRol('ESTUDIANTE');
+
+$usuario_id = (int)($_SESSION['usuario_id'] ?? 0);
+$usuario_email = $_SESSION['usuario_email'] ?? '';
+$usuarioNombre = htmlspecialchars($_SESSION['usuario_nombre'] ?? '', ENT_QUOTES, 'UTF-8');
+
+$mensaje_error = '';
+$mensaje_exito = '';
+
+/* ============================================================
+   CANCELAR RESERVA (solo si eres el creador)
+   ============================================================ */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'cancelar') {
+    $reserva_id = (int)($_POST['reserva_id'] ?? 0);
+
+    if ($reserva_id > 0) {
+        try {
+            // Verificar que tú seas el creador
+            $stmt = $conexion->prepare("
+                SELECT id, fecha, hora_inicio, estado_reserva 
+                FROM reservas 
+                WHERE id = :id AND usuario_id = :uid
+                LIMIT 1
+            ");
+            $stmt->execute([
+                'id' => $reserva_id,
+                'uid' => $usuario_id
+            ]);
+
+            if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+
+                if ($row['estado_reserva'] !== 'PENDIENTE') {
+                    $mensaje_error = 'Solo se pueden cancelar reservas en estado PENDIENTE.';
+                } else {
+                    $startTS = strtotime($row['fecha'] . ' ' . $row['hora_inicio']);
+                    $diffMin = floor(($startTS - time()) / 60);
+
+                    if ($diffMin < 180) {
+                        $mensaje_error = 'No puedes cancelar una reserva con menos de 3h de anticipación.';
+                    } else {
+                        $stmtUp = $conexion->prepare("
+                            UPDATE reservas 
+                            SET estado_reserva='CANCELADA', cancelado_at=NOW(), updated_at=CURRENT_TIMESTAMP 
+                            WHERE id=:id AND usuario_id=:uid
+                        ");
+                        $stmtUp->execute([
+                            'id' => $reserva_id,
+                            'uid' => $usuario_id
+                        ]);
+                        $mensaje_exito = 'Reserva cancelada correctamente.';
+                    }
+                }
+            } else {
+                $mensaje_error = 'No puedes cancelar esta reserva (no eres el creador).';
+            }
+
+        } catch (PDOException $e) {
+            $mensaje_error = 'Error interno al cancelar.';
+        }
+    }
+}
+
+/* ============================================================
+   CONSULTAR RESERVAS (creador + acompañante)
+   ============================================================ */
+
+$sql = "
+    SELECT r.id, r.usuario_id, r.fecha, r.hora_inicio, r.hora_fin,
+           r.estado_reserva, r.emails_participantes,
+           c.nombre AS sala_nombre,
+           u.nombre AS creador_nombre, u.apellido AS creador_apellido
+    FROM reservas r
+    INNER JOIN espacios c ON c.id = r.espacio_id
+    INNER JOIN usuarios u ON u.id = r.usuario_id
+    WHERE r.usuario_id = :uid
+       OR JSON_SEARCH(r.emails_participantes,'one',:email) IS NOT NULL
+    ORDER BY r.fecha DESC, r.hora_inicio DESC
+";
+
+$stmt = $conexion->prepare($sql);
+$stmt->execute([
+    'uid' => $usuario_id,
+    'email' => $usuario_email
+]);
+$reservas = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+?>
+<!DOCTYPE html>
+<html lang="es" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <title>Mis Reservas | SRB</title>
+    <link rel="icon" href="/biblioteca_pucesa/assets/logo.jpeg" type="image/jpeg">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .badge { padding:.25rem .75rem; border-radius:.75rem; font-size:.75rem; font-weight:600; }
+        .badge-pendiente  { background:#FEF3C7; color:#92400E; }
+        .badge-enuso      { background:#DBEAFE; color:#1E40AF; }
+        .badge-completada { background:#D1FAE5; color:#065F46; }
+        .badge-cancelada  { background:#FEE2E2; color:#B91C1C; }
+    </style>
+</head>
+
+<body class="bg-gray-100 h-full">
+
+<!-- HEADER -->
+<header class="bg-white shadow sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex justify-between items-center">
+        <div class="flex items-center space-x-3">
+            <h1 class="text-xl font-bold text-blue-900">SRB</h1>
+            <p class="text-xs text-gray-500">Sistema de Reservas</p>
+        </div>
+
+        <div class="flex items-center space-x-3">
+            <span class="text-sm font-medium"><?= $usuarioNombre ?></span>
+            <a href="/biblioteca_pucesa/logout.php"
+               class="text-red-600 hover:bg-red-50 px-3 py-1 rounded-lg">
+               Salir
+            </a>
+        </div>
+    </div>
+</header>
+
+<div class="flex">
+
+    <!-- SIDEBAR -->
+    <aside class="hidden lg:block w-64 bg-white shadow-md">
+        <nav class="mt-8 px-4">
+            <a href="/biblioteca_pucesa/estudiante/dashboard.php"
+               class="block px-4 py-3 rounded-xl hover:bg-gray-100">
+               Dashboard
+            </a>
+
+            <a href="/biblioteca_pucesa/estudiante/mis_reservas.php"
+               class="block px-4 py-3 rounded-xl bg-blue-50 text-blue-900 font-semibold">
+               Mis Reservas
+            </a>
+
+            <a href="/biblioteca_pucesa/estudiante/reservar.php"
+               class="block px-4 py-3 rounded-xl hover:bg-gray-100">
+               Nueva Reserva
+            </a>
+        </nav>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="flex-1 p-6">
+
+        <h2 class="text-2xl font-bold mb-2">Mis reservas</h2>
+        <p class="text-gray-600 mb-6">Todas tus reservas como creador o acompañante.</p>
+
+        <!-- Mensajes -->
+        <?php if ($mensaje_exito): ?>
+            <div class="bg-green-100 text-green-700 px-4 py-3 mb-4 rounded-lg">
+                <?= $mensaje_exito ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($mensaje_error): ?>
+            <div class="bg-red-100 text-red-700 px-4 py-3 mb-4 rounded-lg">
+                <?= $mensaje_error ?>
+            </div>
+        <?php endif; ?>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+
+        <?php if (empty($reservas)): ?>
+            <div class="col-span-full text-center py-12 text-gray-500">
+                <p class="text-lg">No tienes reservas registradas.</p>
+                <a href="reservar.php" class="mt-4 inline-block bg-blue-900 text-white px-6 py-2 rounded-lg hover:bg-blue-800">
+                    + Nueva Reserva
+                </a>
+            </div>
+        <?php else: ?>
+            <?php foreach ($reservas as $r): ?>
+
+                <?php
+                $estado = $r['estado_reserva'];
+                $badgeClass = match($estado) {
+                    'PENDIENTE'  => 'bg-yellow-100 text-yellow-800',
+                    'EN_USO'     => 'bg-blue-100 text-blue-800',
+                    'COMPLETADA' => 'bg-green-100 text-green-800',
+                    'CANCELADA'  => 'bg-red-100 text-red-800',
+                    default      => 'bg-gray-100 text-gray-800'
+                };
+
+                $esCreador = ($r['usuario_id'] == $usuario_id);
+                $puedeCancelar = false;
+                if ($esCreador && $estado === 'PENDIENTE') {
+                    $startTS = strtotime($r['fecha'].' '.$r['hora_inicio']);
+                    if (($startTS - time()) >= 180*60) {
+                        $puedeCancelar = true;
+                    }
+                }
+                ?>
+
+                <div class="bg-white rounded-lg shadow-md hover:shadow-lg transition-shadow p-5 border-l-4 border-blue-900">
+                    <!-- Header de la tarjeta -->
+                    <div class="flex justify-between items-start mb-3">
+                        <h3 class="text-lg font-bold text-gray-900"><?= htmlspecialchars($r['sala_nombre']) ?></h3>
+                        <span class="inline-block px-3 py-1 rounded-full text-sm font-semibold <?= $badgeClass ?>">
+                            <?= formatearEstadoReserva($estado) ?>
+                        </span>
+                    </div>
+
+                    <!-- Información principal -->
+                    <div class="space-y-2 mb-4">
+                        <p class="text-sm text-gray-600">
+                            <strong>📅 Fecha:</strong> <?= strtotime($r['fecha']) > time() ? $r['fecha'] : '<del>'.$r['fecha'].'</del>' ?>
+                        </p>
+                        <p class="text-sm text-gray-600">
+                            <strong>⏱ Horario:</strong> <?= substr($r['hora_inicio'],0,5) ?> - <?= substr($r['hora_fin'],0,5) ?>
+                        </p>
+                        <p class="text-sm text-gray-600">
+                            <strong>👤 Rol:</strong> 
+                            <?php if ($esCreador): ?>
+                                <span class="text-green-700 font-semibold">Creador</span>
+                            <?php else: ?>
+                                <span class="text-blue-700">Acompañante de <?= htmlspecialchars($r['creador_nombre']) ?></span>
+                            <?php endif; ?>
+                        </p>
+                    </div>
+
+                    <!-- Botones de acciones -->
+                    <div class="flex gap-2 pt-3 border-t">
+                        <?php if ($puedeCancelar): ?>
+                            <form method="POST" class="flex-1 cancelarForm">
+                                <input type="hidden" name="reserva_id" value="<?= $r['id'] ?>">
+                                <input type="hidden" name="accion" value="cancelar">
+                                <button type="submit" class="w-full bg-red-500 hover:bg-red-600 text-white font-semibold py-2 rounded-lg transition" title="Cancelar reserva">
+                                    ✖ Cancelar
+                                </button>
+                            </form>
+                        <?php else: ?>
+                            <span class="flex-1 text-center text-gray-400 text-sm py-2">—</span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+            <?php endforeach; ?>
+        <?php endif; ?>
+
+        </div>
+
+    </main>
+</div>
+
+<script>
+// Confirmación
+document.querySelectorAll('.cancelarForm').forEach(form => {
+    form.addEventListener('submit', e => {
+        if (!confirm('¿Deseas cancelar esta reserva?')) {
+            e.preventDefault();
+        }
+    });
+});
+</script>
+
+</body>
+</html>

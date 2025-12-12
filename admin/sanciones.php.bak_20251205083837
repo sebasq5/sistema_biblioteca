@@ -1,0 +1,463 @@
+<?php
+/**
+ * admin/sanciones.php
+ * Gestión de sanciones con selección automática de reservas via AJAX.
+ */
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/conexion.php';
+requireRole(['ADMIN']);
+
+$adminNombre = $_SESSION['usuario_nombre'] ?? 'Administrador';
+$errores = [];
+$exito   = '';
+
+// -------------------------------------------------------------------------
+// CARGAR ESTUDIANTES ACTIVOS
+// -------------------------------------------------------------------------
+$estudiantes = [];
+try {
+    $stmtEst = $conexion->prepare(
+        'SELECT u.id, u.nombre, u.apellido, u.email 
+         FROM usuarios u
+         INNER JOIN roles r ON r.id = u.role_id
+         WHERE r.nombre = "ESTUDIANTE" AND u.estado = "ACTIVO"
+         ORDER BY u.apellido, u.nombre'
+    );
+    $stmtEst->execute();
+    $estudiantes = $stmtEst->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $errores[] = 'No se pudieron cargar los estudiantes.';
+}
+
+// -------------------------------------------------------------------------
+// PROCESAR FORMULARIO (CREAR Y LEVANTAR)
+// -------------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $accion = $_POST['accion'] ?? '';
+
+    // -------------------------------------------------------
+    // CREAR SANCIÓN
+    // -------------------------------------------------------
+    if ($accion === 'crear') {
+        $usuario_id   = trim($_POST['usuario_id'] ?? '');
+        $reserva_id   = trim($_POST['reserva_id'] ?? '');
+        $tipo         = trim($_POST['tipo'] ?? '');
+        $motivo       = trim($_POST['motivo'] ?? '');
+        $fecha_inicio = trim($_POST['fecha_inicio'] ?? '');
+        $fecha_fin    = trim($_POST['fecha_fin'] ?? '');
+
+        // Validaciones básicas
+        if ($usuario_id === '' || !ctype_digit($usuario_id)) {
+            $errores[] = 'Debe seleccionar un estudiante válido.';
+        }
+        if ($tipo === '') {
+            $errores[] = 'El tipo de sanción es obligatorio.';
+        }
+        if ($fecha_inicio === '') {
+            $errores[] = 'La fecha de inicio es obligatoria.';
+        }
+
+        // Validación de fechas
+        $fiObj = $fecha_inicio ? DateTime::createFromFormat('Y-m-d', $fecha_inicio) : false;
+        if (!$fiObj) {
+            $errores[] = 'Fecha de inicio inválida.';
+        }
+
+        $ffObj = null;
+        if ($fecha_fin !== '') {
+            $ffObj = DateTime::createFromFormat('Y-m-d', $fecha_fin);
+            if (!$ffObj) {
+                $errores[] = 'Fecha de fin inválida.';
+            } elseif ($fiObj && $ffObj < $fiObj) {
+                $errores[] = 'La fecha de fin no puede ser anterior a la de inicio.';
+            }
+        }
+
+        // Validar estudiante existente
+        if (empty($errores)) {
+            try {
+                $stmtUsr = $conexion->prepare(
+                    'SELECT COUNT(*) FROM usuarios WHERE id = :id AND estado = "ACTIVO"'
+                );
+                $stmtUsr->execute(['id' => (int)$usuario_id]);
+                if ((int)$stmtUsr->fetchColumn() === 0) {
+                    $errores[] = 'El estudiante no existe o está inactivo.';
+                }
+            } catch (PDOException $e) {
+                $errores[] = 'Error verificando estudiante.';
+            }
+        }
+
+        // Validar reserva opcional
+        $reserva_id_val = null;
+        if ($reserva_id !== '') {
+            if (!ctype_digit($reserva_id)) {
+                $errores[] = 'La reserva seleccionada es inválida.';
+            } else {
+                $reserva_id_val = (int)$reserva_id;
+
+                try {
+                    $stmtRes = $conexion->prepare('SELECT COUNT(*) FROM reservas WHERE id = :id');
+                    $stmtRes->execute(['id' => $reserva_id_val]);
+
+                    if ((int)$stmtRes->fetchColumn() === 0) {
+                        $errores[] = 'La reserva asociada no existe.';
+                    }
+                } catch (PDOException $e) {
+                    $errores[] = 'Error verificando reserva asociada.';
+                }
+            }
+        }
+
+        // Insertar sanción
+        if (empty($errores)) {
+            try {
+                $stmtIns = $conexion->prepare(
+                    'INSERT INTO sanciones (usuario_id, reserva_id, tipo, motivo, fecha_inicio, fecha_fin, estado)
+                     VALUES (:usuario_id, :reserva_id, :tipo, :motivo, :fecha_inicio, :fecha_fin, "ACTIVO")'
+                );
+
+                $stmtIns->execute([
+                    'usuario_id'   => (int)$usuario_id,
+                    'reserva_id'   => $reserva_id_val,
+                    'tipo'         => $tipo,
+                    'motivo'       => $motivo !== '' ? $motivo : null,
+                    'fecha_inicio' => $fecha_inicio,
+                    'fecha_fin'    => $fecha_fin !== '' ? $fecha_fin : null,
+                ]);
+
+                $exito = 'Sanción registrada correctamente.';
+            } catch (PDOException $e) {
+                $errores[] = 'Error al registrar la sanción.';
+            }
+        }
+    }
+
+    // -------------------------------------------------------
+    // LEVANTAR SANCIÓN
+    // -------------------------------------------------------
+    elseif ($accion === 'levantar' && isset($_POST['id']) && ctype_digit($_POST['id'])) {
+        $id = (int)$_POST['id'];
+
+        try {
+            $stmtUpd = $conexion->prepare(
+                'UPDATE sanciones
+                 SET estado = "LEVANTADA",
+                     fecha_fin = COALESCE(fecha_fin, CURDATE())
+                 WHERE id = :id AND estado = "ACTIVO"'
+            );
+
+            $stmtUpd->execute(['id' => $id]);
+
+            if ($stmtUpd->rowCount() > 0) {
+                $exito = 'Sanción levantada correctamente.';
+            } else {
+                $errores[] = 'No se pudo levantar la sanción.';
+            }
+        } catch (PDOException $e) {
+            $errores[] = 'Error al levantar la sanción.';
+        }
+    }
+}
+
+// -------------------------------------------------------------------------
+// LISTAR TODAS LAS SANCIONES
+// -------------------------------------------------------------------------
+$sanciones = [];
+try {
+    $stmtList = $conexion->query(
+        'SELECT s.id, s.tipo, s.motivo, s.fecha_inicio, s.fecha_fin, s.estado, s.reserva_id,
+                u.nombre, u.apellido, u.email
+         FROM sanciones s
+         INNER JOIN usuarios u ON u.id = s.usuario_id
+         ORDER BY s.estado DESC, s.fecha_inicio DESC, s.id DESC'
+    );
+    $sanciones = $stmtList->fetchAll(PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    $sanciones = [];
+}
+
+$pageTitle = 'Sanciones';
+require_once __DIR__ . '/header_admin.php';
+?>
+
+<!-- ====================================================================== -->
+<!-- ========================== INTERFAZ HTML ============================= -->
+<!-- ====================================================================== -->
+
+<div class="container py-4">
+
+    <h1 class="text-center mb-4" style="color:var(--pucesa-verde);">Sanciones</h1>
+
+    <?php if ($exito): ?>
+        <div class="alert alert-success"><?= htmlspecialchars($exito) ?></div>
+    <?php endif; ?>
+
+    <?php if (!empty($errores)): ?>
+        <div class="alert alert-danger">
+            <?php foreach ($errores as $e): ?>
+                • <?= htmlspecialchars($e) ?><br>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+
+    <!-- ================================================= -->
+    <!-- FORMULARIO NUEVA SANCIÓN (con reservas dinámicas) -->
+    <!-- ================================================= -->
+    <div class="card-puce shadow-sm p-4 mb-4">
+
+        <h5 class="mb-2">Registrar nueva sanción</h5>
+
+        <form method="POST" class="row g-3">
+
+            <input type="hidden" name="accion" value="crear">
+
+            <!-- Estudiante -->
+            <div class="col-md-6">
+                <label class="form-label">Estudiante</label>
+                <select name="usuario_id" id="selectUsuario" class="form-select" required>
+                    <option value="">Seleccione...</option>
+                    <?php foreach ($estudiantes as $est): ?>
+                        <option value="<?= $est['id'] ?>">
+                            <?= htmlspecialchars($est['apellido'] . ' ' . $est['nombre'] . ' - ' . $est['email']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+
+            <!-- Tipo -->
+            <div class="col-md-6">
+                <label class="form-label">Tipo de sanción</label>
+                <input type="text" name="tipo" maxlength="50" class="form-control"
+                       placeholder="Ej: No asistencia, daño de mobiliario..." required>
+            </div>
+
+            <!-- Fechas -->
+            <div class="col-md-4">
+                <label class="form-label">Fecha de inicio</label>
+                <input type="date" name="fecha_inicio" class="form-control" required>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Fecha de fin (opcional)</label>
+                <input type="date" name="fecha_fin" class="form-control">
+            </div>
+
+            <!-- Reserva asociada dinámica -->
+            <div class="col-md-6">
+                <label class="form-label">Reserva asociada (opcional)</label>
+                <select name="reserva_id" id="selectReserva" class="form-select">
+                    <option value="">Sin reserva</option>
+                </select>
+                <small class="text-muted">Las reservas aparecerán automáticamente al seleccionar un estudiante.</small>
+
+                <!-- Vista previa de la reserva seleccionada -->
+                <div id="vistaReserva" class="mt-3 p-3 rounded border bg-light d-none">
+                    <h6 class="fw-bold mb-2">Vista previa de la reserva seleccionada</h6>
+                    <div class="small">
+                        <p class="mb-1"><strong>Cubículo:</strong> <span id="vrCub"></span></p>
+                        <p class="mb-1"><strong>Fecha:</strong> <span id="vrFecha"></span></p>
+                        <p class="mb-1"><strong>Horario:</strong> <span id="vrHor"></span></p>
+                        <p class="mb-1"><strong>Personas:</strong> <span id="vrPer"></span></p>
+                        <p class="mb-1"><strong>Estado:</strong> <span id="vrEst"></span></p>
+                        <p class="mb-1"><strong>Participantes:</strong></p>
+                        <ul id="vrPart" class="small mb-0"></ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Motivo -->
+            <div class="col-12">
+                <label class="form-label">Motivo / Detalle</label>
+                <textarea name="motivo" rows="3" class="form-control"
+                    placeholder="Describe brevemente la razón de la sanción..."></textarea>
+            </div>
+
+            <div class="col-12 text-end">
+                <button class="btn btn-puce">Guardar sanción</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- ================================================= -->
+    <!-- LISTADO DE SANCIONES -->
+    <!-- ================================================= -->
+    <div class="card-puce shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Historial de sanciones</h5>
+
+        <div class="table-responsive">
+            <table class="table table-puce align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th>
+                        <th>Estudiante</th>
+                        <th>Tipo</th>
+                        <th>Motivo</th>
+                        <th>Reserva</th>
+                        <th>Desde</th>
+                        <th>Hasta</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+
+                <?php if (empty($sanciones)): ?>
+                    <tr>
+                        <td colspan="9" class="text-center text-muted py-3">No hay sanciones registradas.</td>
+                    </tr>
+
+                <?php else: ?>
+                    <?php foreach ($sanciones as $s): ?>
+                        <tr>
+                            <td><?= $s['id'] ?></td>
+
+                            <td>
+                                <strong><?= htmlspecialchars($s['apellido'] . ' ' . $s['nombre']) ?></strong>
+                                <br>
+                                <small class="text-muted"><?= htmlspecialchars($s['email']) ?></small>
+                            </td>
+
+                            <td><?= htmlspecialchars($s['tipo']) ?></td>
+                            <td class="small"><?= htmlspecialchars($s['motivo'] ?: '-') ?></td>
+
+                            <td><?= $s['reserva_id'] ?: '-' ?></td>
+
+                            <td><?= htmlspecialchars($s['fecha_inicio']) ?></td>
+                            <td><?= htmlspecialchars($s['fecha_fin'] ?: '-') ?></td>
+
+                            <td>
+                                <?php if ($s['estado'] === 'ACTIVO'): ?>
+                                    <span class="badge text-bg-danger">ACTIVA</span>
+                                <?php else: ?>
+                                    <span class="badge text-bg-success">LEVANTADA</span>
+                                <?php endif; ?>
+                            </td>
+
+                            <td>
+                                <?php if ($s['estado'] === 'ACTIVO'): ?>
+                                    <form method="POST" class="d-inline form-levantar">
+                                        <input type="hidden" name="accion" value="levantar">
+                                        <input type="hidden" name="id" value="<?= $s['id'] ?>">
+                                        <button class="btn btn-sm btn-outline-success">Levantar</button>
+                                    </form>
+                                <?php else: ?>
+                                    -
+                                <?php endif; ?>
+                            </td>
+
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="text-center">
+        <a href="/biblioteca_pucesa/admin/dashboard.php" class="btn btn-outline-secondary">← Volver al Dashboard</a>
+    </div>
+
+</div>
+
+<!-- ================================================= -->
+<!-- JS PARA CARGAR RESERVAS + VISTA PREVIA           -->
+<!-- ================================================= -->
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+
+    const selectUser = document.getElementById("selectUsuario");
+    const selectReserva = document.getElementById("selectReserva");
+
+    const vistaBox = document.getElementById("vistaReserva");
+    const vrCub  = document.getElementById("vrCub");
+    const vrFecha = document.getElementById("vrFecha");
+    const vrHor  = document.getElementById("vrHor");
+    const vrPer  = document.getElementById("vrPer");
+    const vrEst  = document.getElementById("vrEst");
+    const vrPart = document.getElementById("vrPart");
+
+    let reservasCache = {};
+
+    // Cargar reservas dinámicamente según estudiante
+    selectUser.addEventListener("change", function () {
+        const uid = this.value;
+
+        // Reset select y vista previa
+        selectReserva.innerHTML = `<option value="">Sin reserva</option>`;
+        vistaBox.classList.add("d-none");
+        reservasCache = {};
+
+        if (!uid) return;
+
+        fetch(`/biblioteca_pucesa/admin/api_reservas_por_usuario.php?uid=${uid}`)
+            .then(r => r.json())
+            .then(data => {
+
+                if (!Array.isArray(data) || data.length === 0) {
+                    selectReserva.innerHTML = `<option value=\"\">No tiene reservas registradas</option>`;
+                    return;
+                }
+
+                data.forEach(res => {
+                    reservasCache[res.id] = res;
+                    const option = document.createElement("option");
+                    option.value = res.id;
+                    option.textContent = `#${res.id} — ${res.fecha} (${res.hora_inicio}–${res.hora_fin}) [${res.estado_reserva}]`;
+                    selectReserva.appendChild(option);
+                });
+
+            })
+            .catch(() => {
+                selectReserva.innerHTML = `<option value=\"\">Error al cargar reservas</option>`;
+            });
+    });
+
+    // Mostrar vista previa cuando se selecciona una reserva
+    selectReserva.addEventListener("change", function () {
+        const id = this.value;
+
+        if (!id || !reservasCache[id]) {
+            vistaBox.classList.add("d-none");
+            return;
+        }
+
+        const r = reservasCache[id];
+
+        vrCub.textContent = r.sala_nombre || '-';
+        vrFecha.textContent = r.fecha || '-';
+        vrHor.textContent = `${r.hora_inicio || '-'}–${r.hora_fin || '-'}`;
+        vrPer.textContent = r.num_personas ?? '-';
+        vrEst.textContent = r.estado_reserva || '-';
+
+        // Participantes (emails JSON)
+        vrPart.innerHTML = "";
+        try {
+            const list = JSON.parse(r.emails_participantes || "[]");
+            list.forEach(mail => {
+                const li = document.createElement("li");
+                li.textContent = mail;
+                vrPart.appendChild(li);
+            });
+        } catch(e) {
+            vrPart.innerHTML = "<li>Error al procesar participantes</li>";
+        }
+
+        vistaBox.classList.remove("d-none");
+    });
+
+});
+</script>
+
+<script>
+document.querySelectorAll('.form-levantar').forEach(form => {
+    form.addEventListener('submit', (e) => {
+        if (!confirm("¿Confirmas levantar esta sanción?")) {
+            e.preventDefault();
+        }
+    });
+});
+</script>
+
+<?php require_once __DIR__ . '/footer_admin.php'; ?>

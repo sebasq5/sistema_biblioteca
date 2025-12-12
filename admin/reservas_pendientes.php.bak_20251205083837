@@ -1,0 +1,144 @@
+<?php
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/conexion.php';
+requireRole(['ADMIN']);
+
+$errores = [];
+$exito = '';
+$adminId = (int)($_SESSION['usuario_id'] ?? 0);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion'], $_POST['reserva_id'])) {
+    $accion = $_POST['accion'];
+    $reserva_id = ctype_digit($_POST['reserva_id']) ? (int)$_POST['reserva_id'] : 0;
+
+    if ($reserva_id <= 0) {
+        $errores[] = 'Reserva inválida.';
+    } else {
+        try {
+            $stmt = $conexion->prepare('SELECT id, aprobacion_estado, estado_reserva FROM reservas WHERE id=:id LIMIT 1');
+            $stmt->execute(['id' => $reserva_id]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $errores[] = 'Reserva no encontrada.';
+            } else {
+                if ($accion === 'aprobar') {
+                    if ($row['aprobacion_estado'] !== 'PENDIENTE') {
+                        $errores[] = 'La reserva ya fue gestionada.';
+                    } else {
+                        $up = $conexion->prepare('UPDATE reservas SET aprobacion_estado="APROBADA", aprobacion_at=NOW(), aprobado_por=:admin, updated_at=NOW() WHERE id=:id');
+                        $ok = $up->execute(['admin' => $adminId, 'id' => $reserva_id]);
+                        if ($ok) $exito = 'Reserva aprobada.'; else $errores[] = 'Error aprobando.';
+                    }
+                } elseif ($accion === 'rechazar') {
+                    if ($row['aprobacion_estado'] !== 'PENDIENTE') {
+                        $errores[] = 'La reserva ya fue gestionada.';
+                    } else {
+                        $conexion->beginTransaction();
+                        try {
+                            $up1 = $conexion->prepare('UPDATE reservas SET aprobacion_estado="RECHAZADA", aprobacion_at=NOW(), aprobado_por=:admin, updated_at=NOW() WHERE id=:id');
+                            $up1->execute(['admin' => $adminId, 'id' => $reserva_id]);
+                            $up2 = $conexion->prepare('UPDATE reservas SET estado_reserva="CANCELADA", cancelado_at=NOW() WHERE id=:id');
+                            $up2->execute(['id' => $reserva_id]);
+                            $conexion->commit();
+                            $exito = 'Reserva rechazada y cancelada.';
+                        } catch (Throwable $e) {
+                            $conexion->rollBack();
+                            $errores[] = 'Error rechazando la reserva.';
+                        }
+                    }
+                } else {
+                    $errores[] = 'Acción desconocida.';
+                }
+            }
+        } catch (Throwable $e) {
+            $errores[] = 'Error procesando la solicitud.';
+        }
+    }
+}
+
+try {
+    $stmt = $conexion->query('SELECT r.id, r.fecha, r.hora_inicio, r.hora_fin, r.num_personas, r.estado_reserva, r.aprobacion_estado, u.nombre, u.apellido, c.nombre AS sala_nombre
+                              FROM reservas r
+                              INNER JOIN usuarios u ON u.id = r.usuario_id
+                              INNER JOIN espacios c ON c.id = r.espacio_id
+                              WHERE r.aprobacion_estado = "PENDIENTE"
+                              ORDER BY r.fecha ASC, r.hora_inicio ASC');
+    $pendientes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $pendientes = [];
+    $errores[] = 'No se pudieron cargar las reservas pendientes.';
+}
+
+$pageTitle = 'Reservas Pendientes';
+require_once __DIR__ . '/header_admin.php';
+?>
+<div class="container py-4">
+  <h1 class="text-center mb-4" style="color:var(--pucesa-verde);">Reservas Pendientes de Aprobación</h1>
+
+  <?php if ($exito): ?><div class="alert alert-success"><?php echo $exito; ?></div><?php endif; ?>
+  <?php if ($errores): ?>
+    <div class="alert alert-danger">
+      <?php foreach ($errores as $e): ?>• <?php echo htmlspecialchars($e); ?><br><?php endforeach; ?>
+    </div>
+  <?php endif; ?>
+
+  <div class="card-puce shadow-sm p-4">
+    <div class="table-responsive">
+      <table class="table table-puce align-middle">
+        <thead class="table-light">
+          <tr>
+            <th>#</th>
+            <th>Estudiante</th>
+            <th>Cubículo</th>
+            <th>Fecha</th>
+            <th>Inicio</th>
+            <th>Fin</th>
+            <th>Personas</th>
+            <th style="width:200px;">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+        <?php if (empty($pendientes)): ?>
+          <tr><td colspan="8" class="text-center py-3 text-muted">No hay reservas pendientes.</td></tr>
+        <?php else: foreach ($pendientes as $r): ?>
+          <tr>
+            <td><?php echo (int)$r['id']; ?></td>
+            <td><?php echo htmlspecialchars($r['nombre'] . ' ' . $r['apellido']); ?></td>
+            <td><?php echo htmlspecialchars($r['sala_nombre']); ?></td>
+            <td><?php echo htmlspecialchars($r['fecha']); ?></td>
+            <td><?php echo substr($r['hora_inicio'],0,5); ?></td>
+            <td><?php echo substr($r['hora_fin'],0,5); ?></td>
+            <td><?php echo (int)$r['num_personas']; ?></td>
+            <td>
+              <form method="POST" class="d-inline formAprobar">
+                <input type="hidden" name="reserva_id" value="<?php echo (int)$r['id']; ?>">
+                <input type="hidden" name="accion" value="aprobar">
+                <button class="btn btn-sm btn-puce">Aprobar</button>
+              </form>
+              <form method="POST" class="d-inline formRechazar">
+                <input type="hidden" name="reserva_id" value="<?php echo (int)$r['id']; ?>">
+                <input type="hidden" name="accion" value="rechazar">
+                <button class="btn btn-sm btn-outline-danger">Rechazar</button>
+              </form>
+            </td>
+          </tr>
+        <?php endforeach; endif; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="text-center mt-4">
+    <a href="/biblioteca_pucesa/admin/dashboard.php" class="btn btn-outline-secondary">← Volver al Dashboard</a>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('.formAprobar').forEach(f=>{
+    f.addEventListener('submit', e=>{ if(!confirm('¿Aprobar esta reserva?')) e.preventDefault(); });
+  });
+  document.querySelectorAll('.formRechazar').forEach(f=>{
+    f.addEventListener('submit', e=>{ if(!confirm('¿Rechazar esta reserva?')) e.preventDefault(); });
+  });
+</script>
+<?php require_once __DIR__ . '/footer_admin.php'; ?>

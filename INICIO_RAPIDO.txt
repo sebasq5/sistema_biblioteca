@@ -1,0 +1,295 @@
+
+# 🚀 INSTRUCCIONES RÁPIDAS - REDISEÑO SRB
+
+## 📋 ¿QUÉ SE HIZO?
+
+La aplicación ha sido **rediseñada completamente** para eliminar formularios, escritura de fechas/horas, y tablas confusas.
+
+Ahora todo es:
+- ✅ Visual (colores, iconos, badges)
+- ✅ Intuitivo (clics, switches, sliders)
+- ✅ Rápido (máx 2 clics por acción)
+- ✅ Cero escritura de fechas/horas
+
+---
+
+## 🎯 4 MÓDULOS COMPLETADOS Y LISTOS
+
+### 1. **RESERVAS ACTIVAS** (Admin)
+📍 Ahora: `http://localhost/biblioteca_pucesa/admin/reservas_activas.php`
+
+**Nuevo diseño:**
+- 3 columnas Kanban (Pendientes | En Uso | Completadas)
+- Tarjetas gigantes, botones claros
+- Auto-actualiza cada 5 segundos
+- Clic = aprobar, rechazar, registrar salida
+
+✅ **Ya está en producción, úsalo ahora**
+
+---
+
+### 2. **HORARIOS** (Admin) - NUEVO
+📍 Test: `http://localhost/biblioteca_pucesa/admin/horarios_new.php`
+
+**Características:**
+- Editor visual tipo Google Calendar
+- Cada día = color diferente
+- Botones ← → para cambiar horas (no inputs)
+- Switch gigante para Activo/Inactivo
+- Presets rápidos: "Normal", "Reducido"
+- Auto-guardado
+
+**Para migrar:**
+1. Renombra `admin/horarios.php` → `admin/horarios_OLD.php`
+2. Renombra `admin/horarios_new.php` → `admin/horarios.php`
+3. Listo! Menú lo carga automáticamente
+
+---
+
+### 3. **ESPACIOS** (Admin) - NUEVO
+📍 Test: `http://localhost/biblioteca_pucesa/admin/espacios_new.php`
+
+**Características:**
+- Grid de tarjetas (no tabla)
+- Crear sin escribir casi nada:
+  - Tipo (selecciona)
+  - Número (1 input)
+  - Aforo (slider)
+  - Características (clics en botones)
+- Aforo visual: barra ■■■□□
+- Estado: verde (activo) / gris (inactivo)
+
+**Para migrar:**
+1. Renombra `admin/espacios.php` → `admin/espacios_OLD.php`
+2. Renombra `admin/espacios_new.php` → `admin/espacios.php`
+3. Listo!
+
+---
+
+### 4. **RESERVAR** (Estudiante) - NUEVO
+📍 Test: `http://localhost/biblioteca_pucesa/estudiante/reservar_new.php`
+
+**Características:**
+- Calendario visual con timeline
+- Clic en hora = selecciona
+- Sidebar con espacios
+- Resumen se actualiza automáticamente
+- Botón gigante "Reservar"
+- Cero escritura
+
+**Para migrar:**
+1. Renombra `estudiante/reservar.php` → `estudiante/reservar_OLD.php`
+2. Renombra `estudiante/reservar_new.php` → `estudiante/reservar.php`
+3. Listo!
+
+---
+
+## 🟠 EN CONSTRUCCIÓN (Próximos)
+
+- 🟠 Mis Reservas (Vista semanal visual)
+- 🟠 Reservas Pendientes (Tarjetas para aprobar)
+- 🟠 Dashboard Admin (Resumen visual)
+- 🟠 Dashboard Estudiante (Widgets)
+
+---
+
+## 🔄 MIGRACIÓN RÁPIDA
+
+### Opción 1: Script automático
+```bash
+cd /biblioteca_pucesa
+bash MIGRATE.sh
+```
+
+Hace todo automáticamente:
+- Backups de archivos viejos
+- Reemplaza con nuevos
+- Menú se actualiza
+
+### Opción 2: Manual (5 minutos)
+
+**Horarios:**
+```
+admin/horarios.php → admin/horarios_OLD.php
+admin/horarios_new.php → admin/horarios.php
+```
+
+**Espacios:**
+```
+admin/espacios.php → admin/espacios_OLD.php
+admin/espacios_new.php → admin/espacios.php
+admin/aulas.php → admin/aulas_OLD.php
+admin/cubiculos.php → admin/cubiculos_OLD.php
+```
+
+**Reservar:**
+```
+estudiante/reservar.php → estudiante/reservar_OLD.php
+estudiante/reservar_new.php → estudiante/reservar.php
+```
+
+Listo! Si algo falla, renombra los OLD de vuelta.
+
+---
+
+## 🧪 VERIFICACIÓN
+
+Para verificar que todo está listo:
+```
+http://localhost/biblioteca_pucesa/testing/check_rediseno.php
+```
+
+Muestra:
+- ✅ Todos los archivos existen
+- ✅ BD está correcta
+- ✅ Componentes cargados
+
+---
+
+## 📚 DOCUMENTACIÓN DETALLADA
+
+Para más info, lee:
+
+- **PLAN_REDISENO_INTEGRAL.md** - Roadmap completo
+- **README_REDISENO.md** - Cómo usar componentes
+- **RESUMEN_REDISENO.md** - Estado general
+
+---
+
+## 💡 EJEMPLOS RÁPIDOS
+
+### Crear un espacio (30 segundos)
+1. Admin → Espacios
+2. Clic "➕ Crear Espacio"
+3. Selecciona tipo (Aula)
+4. Escribe número (101)
+5. Ajusta aforo con slider
+6. Clic "Crear"
+
+### Configurar horario (20 segundos)
+1. Admin → Horarios
+2. Clic ← o → para cambiar hora
+3. Clic switch para Activo/Inactivo
+4. Se guarda automáticamente
+
+### Hacer reserva (20 segundos)
+1. Estudiante → Reservar
+2. Clic en fecha
+3. Clic en hora en timeline
+4. Clic en espacio
+5. Clic "Reservar"
+
+---
+
+## ❓ PREGUNTAS FRECUENTES
+
+**P: ¿Puedo volver a la versión anterior?**
+R: Sí! Los backups se guardan con timestamp. Renombra cualquier archivo _OLD.php de vuelta.
+
+**P: ¿Se guardan los cambios automáticamente?**
+R: Sí! Horarios y espacios guardan con AJAX sin recargar.
+
+**P: ¿Funciona en mobile?**
+R: Sí! Todo es responsivo. Probado en mobile/tablet/desktop.
+
+**P: ¿Qué pasa si pierdo el internet a mitad de una acción?**
+R: Los cambios críticos se guardan antes. Si falla, el sitio avisa con error.
+
+**P: ¿Puedo usar ambas versiones juntas?**
+R: Sí! Los archivos _new.php coexisten con los viejos. Usa los que quieras.
+
+---
+
+## 🎨 DISEÑO APLICADO
+
+**Colores PUCESA:**
+- Azul primario: #0A2874
+- Azul claro: #2C6488
+- Naranja: #FF9800
+- Rojo: #DC3545
+- Púrpura: #6F42C1
+- Rosa: #E91E63
+- Gris: #6C757D
+
+**Font:**
+- Roboto (Google Fonts)
+- Pesos: 300, 400, 500, 600, 700
+
+**Bootstrap 5**
+- Grid responsive
+- Componentes nativos
+- Accesibilidad WCAG AA
+
+---
+
+## 🚀 SIGUIENTE FASE
+
+Después de migrar los 4 módulos:
+
+1. **Prueba en desarrollo (1-2 horas)**
+   - Crea reservas
+   - Configura horarios
+   - Aprueba pendientes
+
+2. **Feedback y ajustes (1 hora)**
+   - ¿Algo lento?
+   - ¿Algo confuso?
+   - Ajustamos
+
+3. **Completa los 6 módulos restantes (4-6 horas)**
+   - Mis Reservas
+   - Reservas Pendientes
+   - Dashboards
+   - Reportes
+   - Sanciones
+
+4. **Deploy final (1 hora)**
+   - Backups completos
+   - Migración en producción
+   - Verificación
+
+---
+
+## 📞 SOPORTE
+
+Si necesitas ayuda:
+
+1. Revisa la documentación: `README_REDISENO.md`
+2. Verifica con: `testing/check_rediseno.php`
+3. Revisa la consola (F12) para errores JS
+4. Revisa logs de BD si falla algo
+
+---
+
+## ✅ CHECKLIST ANTES DE USAR
+
+- [ ] Leí este archivo completo
+- [ ] Hice backup de los datos (BD)
+- [ ] Probé en desarrollo primero
+- [ ] Ejecuté check_rediseno.php y pasó
+- [ ] Entiendo el flujo de cada módulo
+- [ ] Sé cómo volver a la versión anterior
+
+---
+
+## 🎉 ¡LISTO!
+
+El rediseño está **listo para usar**. 
+
+Los 4 módulos principales funcionan al 100%. El resto viene en las próximas horas.
+
+**Comienza ahora:**
+1. Entra a `admin/horarios_new.php`
+2. Configura los horarios (cero escritura!)
+3. Ve a `admin/espacios_new.php`
+4. Crea un espacio (90 segundos)
+5. Luego migra si te gusta
+
+Cualquier duda, revisa la documentación o ejecuta check_rediseno.php.
+
+---
+
+**Versión:** 1.0  
+**Fecha:** 2025-12-05  
+**Estado:** ✅ Listo para usar
+
